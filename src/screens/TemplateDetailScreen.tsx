@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,7 +8,7 @@ import { IconButton } from '../components/IconButton';
 import { TemplateMetrics } from '../components/TemplateMetrics';
 import { colors, radius } from '../constants/theme';
 import type { CollageTemplate } from '../types/collage';
-import { totalMediaRequirements } from '../utils/collage';
+import { getPageOrder, totalMediaRequirements } from '../utils/collage';
 
 interface TemplateDetailScreenProps {
   template: CollageTemplate;
@@ -21,6 +21,10 @@ export function TemplateDetailScreen({
   onBack,
   onUseTemplate,
 }: TemplateDetailScreenProps): React.JSX.Element {
+  const pageOrder = getPageOrder(template);
+  const [previewWidth, setPreviewWidth] = useState(0);
+  const [activeSlide, setActiveSlide] = useState(0);
+
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
@@ -29,9 +33,43 @@ export function TemplateDetailScreen({
         <IconButton icon="bookmark-outline" tone="surface" />
       </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.canvasWrap}>
-          <CollageCanvas animate document={template} maxHeight={520} />
-        </View>
+        {pageOrder.length > 1 ? (
+          <View onLayout={(event) => setPreviewWidth(event.nativeEvent.layout.width)}>
+            <Text style={styles.slideLabel}>
+              Slide {activeSlide + 1} of {pageOrder.length} · Swipe to browse
+            </Text>
+            {previewWidth > 0 ? (
+              <ScrollView
+                horizontal
+                onScroll={({ nativeEvent }) => {
+                  const index = Math.round(nativeEvent.contentOffset.x / previewWidth);
+                  setActiveSlide(Math.min(Math.max(index, 0), pageOrder.length - 1));
+                }}
+                pagingEnabled
+                scrollEventThrottle={16}
+                showsHorizontalScrollIndicator={false}
+                style={styles.previewPager}
+              >
+                {pageOrder.map((pageIndex, index) => (
+                  <View key={pageIndex} style={[styles.canvasWrap, { width: previewWidth }]}>
+                    {Math.abs(index - activeSlide) <= 1 ? (
+                      <CollageCanvas
+                        animate={index === activeSlide}
+                        document={template}
+                        maxHeight={520}
+                        pageIndex={pageIndex}
+                      />
+                    ) : null}
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
+          </View>
+        ) : (
+          <View style={styles.canvasWrap}>
+            <CollageCanvas animate document={template} maxHeight={520} />
+          </View>
+        )}
         <View style={styles.metaRow}>
           <View style={styles.templateIcon}>
             <Ionicons color={colors.text} name="copy-outline" size={22} />
@@ -67,7 +105,7 @@ export function TemplateDetailScreen({
         </View>
         <TemplateMetrics
           aspectRatio={template.canvas.aspectRatio}
-          pageCount={template.canvas.pageCount ?? 1}
+          pageCount={pageOrder.length}
           requirements={template.requirements}
         />
       </ScrollView>
@@ -110,6 +148,16 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: 32,
     paddingHorizontal: 16,
+  },
+  slideLabel: {
+    color: colors.textMuted,
+    fontSize: 13,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  previewPager: {
+    borderRadius: radius.lg,
+    overflow: 'hidden',
   },
   canvasWrap: {
     alignItems: 'center',
