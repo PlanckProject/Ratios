@@ -10,6 +10,7 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  requireNativeComponent,
   StyleSheet,
   Text,
   View,
@@ -17,6 +18,7 @@ import {
   type PanResponderGestureState,
   type StyleProp,
   type ViewStyle,
+  type ViewProps,
 } from 'react-native';
 
 import { ASPECT_RATIOS } from '../constants/ratios';
@@ -56,7 +58,14 @@ const VideoPlaybackContext = React.createContext<{
   clock?: PlaybackClock;
   onStatusChange?: MediaStatusListener;
   showStatus: boolean;
+  videoOwners?: ReadonlyMap<string, number>;
+  videoSourcePrefix?: string;
+  pageIndex?: number;
 }>({ showStatus: true });
+
+const AndroidVideoMirror = Platform.OS === 'android'
+  ? requireNativeComponent<ViewProps & { sourceId: string }>('RatiosVideoMirror')
+  : null;
 
 interface CollageCanvasProps {
   document: CollageDocument;
@@ -68,6 +77,8 @@ interface CollageCanvasProps {
   timelineMs?: number;
   videoFrameMs?: number;
   playbackClock?: PlaybackClock;
+  videoOwners?: ReadonlyMap<string, number>;
+  videoSourcePrefix?: string;
   onMediaStatusChange?: MediaStatusListener;
   showMediaStatus?: boolean;
   selectedLayerId?: string | null;
@@ -107,6 +118,8 @@ export const CollageCanvas = memo(function CollageCanvas({
   timelineMs,
   videoFrameMs,
   playbackClock,
+  videoOwners,
+  videoSourcePrefix,
   onMediaStatusChange,
   showMediaStatus = true,
   selectedLayerId,
@@ -125,14 +138,17 @@ export const CollageCanvas = memo(function CollageCanvas({
   style,
 }: CollageCanvasProps): React.JSX.Element {
   const [availableWidth, setAvailableWidth] = useState(0);
+  const ratio = ASPECT_RATIOS[document.canvas.aspectRatio];
+  const resolvedPageCount = Math.max(1, pageCountProp ?? document.canvas.pageCount ?? 1);
+  const resolvedPageIndex = clamp(pageIndex, 0, resolvedPageCount - 1);
   const videoContext = useMemo(() => ({
     clock: playbackClock,
     onStatusChange: onMediaStatusChange,
     showStatus: showMediaStatus,
-  }), [onMediaStatusChange, playbackClock, showMediaStatus]);
-  const ratio = ASPECT_RATIOS[document.canvas.aspectRatio];
-  const resolvedPageCount = Math.max(1, pageCountProp ?? document.canvas.pageCount ?? 1);
-  const resolvedPageIndex = clamp(pageIndex, 0, resolvedPageCount - 1);
+    videoOwners,
+    videoSourcePrefix,
+    pageIndex: resolvedPageIndex,
+  }), [onMediaStatusChange, playbackClock, resolvedPageIndex, showMediaStatus, videoOwners, videoSourcePrefix]);
   const canvasSize = useMemo<CanvasSize>(() => {
     if (!availableWidth) {
       return { width: 0, height: 0 };
@@ -809,7 +825,10 @@ function MediaLayerContent({
   timelineMs?: number;
   videoFrameMs?: number;
 }): React.JSX.Element {
-  const { onStatusChange, showStatus } = useContext(VideoPlaybackContext);
+  const { onStatusChange, showStatus, videoOwners, videoSourcePrefix, pageIndex } =
+    useContext(VideoPlaybackContext);
+  const owner = videoOwners?.get(layer.id);
+  const sourceId = videoSourcePrefix ? `${videoSourcePrefix}-video-${layer.id}` : undefined;
 
   return (
     <MediaFrame frame={layer.frame} scale={canvasWidth / 390}>
@@ -823,7 +842,9 @@ function MediaLayerContent({
           </Text>
         </View>
       ) : layer.mediaKind === 'video' || layer.source.mimeType?.startsWith('video/') ? (
-        <RenderErrorBoundary
+        AndroidVideoMirror && sourceId && owner !== undefined && owner !== pageIndex ? (
+          <AndroidVideoMirror sourceId={sourceId} style={videoCropStyle(layer)} />
+        ) : <RenderErrorBoundary
           key={layer.source.uri}
           kind="video"
           onError={(message) => onStatusChange?.(
@@ -834,6 +855,7 @@ function MediaLayerContent({
           <VideoLayerContent
             animate={animate}
             layer={layer}
+            sourceId={sourceId}
             timelineMs={timelineMs ?? videoFrameMs}
           />
         </RenderErrorBoundary>
@@ -860,6 +882,20 @@ function MediaLayerContent({
   );
 }
 
+function videoCropStyle(layer: MediaLayer): StyleProp<ViewStyle> {
+  const { zoom, x, y, flipX, flipY } = layer.crop;
+  return [
+    styles.croppedMedia,
+    {
+      height: `${zoom * 100}%`,
+      left: `${-(zoom - 1) * x * 100}%`,
+      top: `${-(zoom - 1) * y * 100}%`,
+      transform: [{ scaleX: flipX ? -1 : 1 }, { scaleY: flipY ? -1 : 1 }],
+      width: `${zoom * 100}%`,
+    },
+  ];
+}
+
 function VideoError({ message }: { message: string }): React.JSX.Element {
   return (
     <View style={[styles.fill, styles.videoStatus]}>
@@ -874,10 +910,12 @@ function VideoError({ message }: { message: string }): React.JSX.Element {
 function VideoLayerContent({
   layer,
   animate,
+  sourceId,
   timelineMs,
 }: {
   layer: MediaLayer;
   animate: boolean;
+  sourceId?: string;
   timelineMs?: number;
 }): React.JSX.Element {
   const { clock, onStatusChange, showStatus } = useContext(VideoPlaybackContext);
@@ -890,7 +928,15 @@ function VideoLayerContent({
   const lastSeekMs = useRef<number | null>(null);
   const lastPlaybackKey = useRef<string | null>(null);
   const lastTrimStart = useRef<number | null>(null);
-  const player = useVideoPlayer(null);
+  const player = useVideoPlayer(null, (instance) => {
+    if (Platform.OS === 'android') {
+      instance.bufferOptions = {
+        preferredForwardBufferDuration: 2,
+        minBufferForPlayback: 0.25,
+        maxBufferBytes: 12 * 1024 * 1024,
+      };
+    }
+  });
   const sourceUri = layer.source?.uri ?? '';
 
   const reportError = useCallback((message: string) => {
@@ -1018,26 +1064,16 @@ function VideoLayerContent({
 
   return (
     <View style={styles.fill}>
-      <VideoView
-        contentFit={layer.fit === 'fill' ? 'fill' : layer.fit}
-        nativeControls={false}
-        onFirstFrameRender={() => setFirstFrameRendered(true)}
-        player={player}
-        surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
-        style={[
-          styles.croppedMedia,
-          {
-            height: `${layer.crop.zoom * 100}%`,
-            left: `${-(layer.crop.zoom - 1) * layer.crop.x * 100}%`,
-            top: `${-(layer.crop.zoom - 1) * layer.crop.y * 100}%`,
-            transform: [
-              { scaleX: layer.crop.flipX ? -1 : 1 },
-              { scaleY: layer.crop.flipY ? -1 : 1 },
-            ],
-            width: `${layer.crop.zoom * 100}%`,
-          },
-        ]}
-      />
+      <View collapsable={false} nativeID={sourceId} style={videoCropStyle(layer)}>
+        <VideoView
+          contentFit={layer.fit}
+          nativeControls={false}
+          onFirstFrameRender={() => setFirstFrameRendered(true)}
+          player={player}
+          surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
       {showStatus && !ready ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.videoStatus]}>
           <ActivityIndicator color={colors.white} />

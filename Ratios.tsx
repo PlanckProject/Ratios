@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
-import React, { useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { BottomNav, type TabId } from './src/components/BottomNav';
@@ -52,6 +52,42 @@ function RatiosApp(): React.JSX.Element {
   } = useCollages();
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [route, setRoute] = useState<Route>({ name: 'tabs' });
+  const exitPromptOpen = useRef(false);
+
+  const goHome = useCallback(() => {
+    setActiveTab('home');
+    setRoute({ name: 'tabs' });
+  }, []);
+
+  useEffect(() => {
+    if (route.name === 'editor' || route.name === 'export') {
+      return;
+    }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!hydrated) {
+        return true;
+      }
+      if (route.name !== 'tabs') {
+        setRoute({ name: 'tabs' });
+      } else if (activeTab !== 'home') {
+        goHome();
+      } else if (!exitPromptOpen.current) {
+        exitPromptOpen.current = true;
+        showDialog('Exit Ratios?', 'Do you want to close the app?', [
+          { text: 'Cancel', style: 'cancel', onPress: () => { exitPromptOpen.current = false; } },
+          {
+            text: 'Exit',
+            onPress: () => {
+              exitPromptOpen.current = false;
+              BackHandler.exitApp();
+            },
+          },
+        ]);
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [activeTab, goHome, hydrated, route.name, showDialog]);
 
   if (!hydrated) {
     return (
@@ -107,10 +143,7 @@ function RatiosApp(): React.JSX.Element {
     return (
       <MotionView key="editor" style={styles.app}>
         <EditorScreen
-          onBack={() => {
-            setActiveTab('projects');
-            setRoute({ name: 'tabs' });
-          }}
+          onBack={goHome}
           onExport={() => setRoute({ name: 'export', projectId: route.projectId })}
           projectId={route.projectId}
         />

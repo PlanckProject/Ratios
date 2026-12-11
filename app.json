@@ -21,6 +21,7 @@
       "edgeToEdgeEnabled": true
     },
     "plugins": [
+      "./plugins/withRatiosAndroid",
       [
         "expo-image-picker",
         {

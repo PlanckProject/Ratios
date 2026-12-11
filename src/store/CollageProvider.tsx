@@ -10,7 +10,7 @@ import React, {
 
 import { BUILTIN_TEMPLATES } from '../data/templates';
 import { parseCollageDocument } from '../services/jsonTransfer';
-import { deleteManagedMedia } from '../services/mediaStorage';
+import { clearLegacyAndroidPickerCache, deleteManagedMedia } from '../services/mediaStorage';
 import { loadTemplateRepository } from '../services/templateRepository';
 import type {
   AspectRatioId,
@@ -236,6 +236,9 @@ export function CollageProvider({ children }: React.PropsWithChildren): React.JS
 
   useEffect(() => {
     let active = true;
+    void clearLegacyAndroidPickerCache().catch((error: unknown) => {
+      console.warn('Unable to remove the legacy Android media picker cache', error);
+    });
     AsyncStorage.multiGet([PROJECTS_KEY, TEMPLATES_KEY, REPOSITORY_KEY])
       .then(async (pairs) => {
         if (!active) {

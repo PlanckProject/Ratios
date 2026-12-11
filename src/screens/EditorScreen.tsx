@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +29,7 @@ import { ASPECT_RATIOS, ASPECT_RATIO_IDS, MEDIA_ASPECT_RATIOS } from '../constan
 import { SHAPES, type BuiltInShape } from '../constants/shapes';
 import { colors, radius } from '../constants/theme';
 import { exportCollageJson } from '../services/jsonTransfer';
-import { deleteManagedMedia, persistPickedAsset } from '../services/mediaStorage';
+import { deleteManagedMedia, pickMediaSources } from '../services/mediaStorage';
 import type { GiphyGif } from '../services/giphy';
 import { importSvg } from '../services/svgImport';
 import { useCollages } from '../store/CollageProvider';
@@ -81,6 +81,7 @@ const SHEET_TITLES = {
   transform: 'Transform',
   shape: 'Shape',
   arrange: 'Arrange layer',
+  rename: 'Rename project',
   json: 'Project JSON',
 } as const;
 
@@ -304,10 +305,22 @@ export function EditorScreen({
     setSelectedLayerId(null);
   };
 
-  const closeEditor = () => {
+  const closeEditor = useCallback(() => {
     updateProject(documentRef.current);
     onBack();
-  };
+  }, [onBack, updateProject]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (sourceProject) {
+        closeEditor();
+      } else {
+        onBack();
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [closeEditor, onBack, sourceProject]);
 
   const openExport = () => {
     updateProject(documentRef.current);
@@ -554,43 +567,11 @@ export function EditorScreen({
       let imported = false;
       const stillEditing = () => editorMounted.current && documentRef.current.id === destinationId;
       try {
-        const currentPermission = await ImagePicker.getMediaLibraryPermissionsAsync();
-        if (!stillEditing()) {
+        const assets = await pickMediaSources(kind, !targetLayerId);
+        copiedUris.push(...assets.map(({ source }) => source.uri));
+        const [firstAsset] = assets;
+        if (!firstAsset || !stillEditing()) {
           return;
-        }
-        const permission = currentPermission.granted
-          ? currentPermission
-          : await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!stillEditing()) {
-          return;
-        }
-        if (!permission.granted) {
-          showDialog(
-            'Photo access needed',
-            'Allow photo library access to add images and videos to a collage.',
-          );
-          return;
-        }
-
-        const mediaTypes =
-          kind === 'image'
-            ? ImagePicker.MediaTypeOptions.Images
-            : kind === 'video'
-              ? ImagePicker.MediaTypeOptions.Videos
-              : ImagePicker.MediaTypeOptions.All;
-        const result = await ImagePicker.launchImageLibraryAsync({
-          allowsEditing: false,
-          allowsMultipleSelection: !targetLayerId,
-          mediaTypes,
-          quality: 1,
-          videoMaxDuration: 120,
-        });
-        if (result.canceled || !stillEditing()) {
-          return;
-        }
-        const [firstAsset] = result.assets;
-        if (!firstAsset) {
-          throw new Error('The selected media could not be read.');
         }
 
         const target = targetLayerId
@@ -601,20 +582,14 @@ export function EditorScreen({
         }
         let missingDimensions = 0;
         if (target?.type === 'media') {
-          const detectedKind: MediaKind =
-            firstAsset.type === 'video' ? 'video' : 'image';
-          const source = await persistPickedAsset(firstAsset);
-          copiedUris.push(source.uri);
-          if (!stillEditing() || !documentRef.current.layers.some((layer) => layer.id === target.id)) {
-            return;
-          }
+          const { kind: detectedKind, source } = firstAsset;
           updateLayer(target.id, (layer) =>
             layer.type === 'media'
               ? {
                   ...layer,
                   mediaKind: detectedKind,
                   name:
-                    firstAsset.fileName ??
+                    source.fileName ??
                     (detectedKind === 'video' ? 'Video' : 'Image'),
                   source,
                   playback: {
@@ -629,26 +604,20 @@ export function EditorScreen({
           imported = true;
           setSelectedLayerId(target.id);
         } else {
-          if (documentRef.current.layers.length + result.assets.length > 200) {
+          if (documentRef.current.layers.length + assets.length > 200) {
             showDialog('Layer limit reached', 'A collage can contain up to 200 layers.');
             return;
           }
           const newLayers: CollageLayer[] = [];
-          for (const [index, asset] of result.assets.entries()) {
-            const detectedKind: MediaKind = asset.type === 'video' ? 'video' : 'image';
+          for (const [index, { kind: detectedKind, source }] of assets.entries()) {
             const bounds = {
-              width: result.assets.length === 1 ? 0.76 : 0.62,
-              height: result.assets.length === 1 ? 0.56 : 0.46,
+              width: assets.length === 1 ? 0.76 : 0.62,
+              height: assets.length === 1 ? 0.56 : 0.46,
             };
-            const fitted = fitMediaToFrame(asset, documentRef.current.canvas.aspectRatio, bounds);
+            const fitted = fitMediaToFrame(source, documentRef.current.canvas.aspectRatio, bounds);
             const originalRatioKnown = fitted !== null;
             if (!originalRatioKnown) {
               missingDimensions += 1;
-            }
-            const source = await persistPickedAsset(asset);
-            copiedUris.push(source.uri);
-            if (!stillEditing()) {
-              return;
             }
             const layer = createMediaLayer(detectedKind, {
               x: focusedPageIndex + clamp(0.08 + (index % 3) * 0.12, -0.2, 0.95),
@@ -658,7 +627,7 @@ export function EditorScreen({
             newLayers.push({
               ...layer,
               name:
-                asset.fileName ?? (detectedKind === 'video' ? 'Video' : 'Image'),
+                source.fileName ?? (detectedKind === 'video' ? 'Video' : 'Image'),
               source,
               crop: { ...layer.crop, aspectRatio: originalRatioKnown ? 'original' : 'free' },
             });
@@ -991,7 +960,15 @@ export function EditorScreen({
     <SafeAreaView edges={['top']} style={styles.safe}>
       <View style={styles.topBar}>
         <IconButton icon="arrow-back" onPress={closeEditor} />
-        <View style={styles.titleWrap}>
+        <Pressable
+          accessibilityLabel="Rename project"
+          accessibilityRole="button"
+          onPress={() => {
+            setNameDraft(documentRef.current.name);
+            setSheet('rename');
+          }}
+          style={styles.titleWrap}
+        >
           <Text numberOfLines={1} style={styles.projectTitle}>
             {document.name}
           </Text>
@@ -999,7 +976,7 @@ export function EditorScreen({
             {document.canvas.aspectRatio} · {pageCount} page{pageCount === 1 ? '' : 's'} ·{' '}
             {document.layers.length} layers
           </Text>
-        </View>
+        </Pressable>
         <View style={styles.topActions}>
           <IconButton
             icon={previewing ? 'pause' : 'play'}
@@ -1120,7 +1097,10 @@ export function EditorScreen({
               label="Ratio"
               onPress={() => setSheet('ratio')}
             />
-            <DockAction icon="code-slash" label="JSON" onPress={() => setSheet('json')} />
+            <DockAction icon="code-slash" label="JSON" onPress={() => {
+              setNameDraft(documentRef.current.name);
+              setSheet('json');
+            }} />
           </>
         )}
         </ScrollView>
@@ -1736,10 +1716,13 @@ export function EditorScreen({
               />
             </>
           ) : null}
-          {sheet === 'json' ? (
+          {sheet === 'rename' || sheet === 'json' ? (
             <>
               <Text style={styles.sheetLabel}>Project name</Text>
               <TextInput
+                accessibilityLabel="Project name"
+                autoFocus={sheet === 'rename'}
+                maxLength={200}
                 onChangeText={setNameDraft}
                 placeholder="Project name"
                 placeholderTextColor={colors.textMuted}
@@ -1747,17 +1730,25 @@ export function EditorScreen({
                 value={nameDraft}
               />
               <Pressable
-                onPress={() =>
+                onPress={() => {
                   commit((current) => ({
                     ...current,
                     name: nameDraft.trim() || 'Untitled collage',
-                  }))
-                }
+                  }));
+                  updateProject(documentRef.current);
+                  if (sheet === 'rename') {
+                    setSheet(null);
+                  }
+                }}
                 style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
               >
                 <Ionicons color={colors.text} name="checkmark" size={19} />
                 <Text style={styles.secondaryButtonText}>Save name</Text>
               </Pressable>
+            </>
+          ) : null}
+          {sheet === 'json' ? (
+            <>
               <View style={styles.exportCard}>
                 <View style={styles.exportIcon}>
                   <Ionicons color={colors.accentInk} name="document-text-outline" size={24} />

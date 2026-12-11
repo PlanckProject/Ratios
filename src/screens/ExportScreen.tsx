@@ -5,6 +5,7 @@ import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -134,6 +135,24 @@ export function ExportScreen({
     };
   }, []);
 
+  const cancelExport = useCallback(() => {
+    canceled.current = true;
+    abortController.current?.abort();
+  }, []);
+
+  const closeExport = useCallback(() => {
+    cancelExport();
+    onBack();
+  }, [cancelExport, onBack]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeExport();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [closeExport]);
+
   const selectedDimensions = project
     ? getExportDimensions(project.canvas.aspectRatio, preset)
     : { width: 2160, height: 2700 };
@@ -170,7 +189,7 @@ export function ExportScreen({
     return (
       <SafeAreaView style={styles.missing}>
         <Text style={styles.missingTitle}>Project not found</Text>
-        <Pressable onPress={onBack} style={styles.primaryButton}>
+        <Pressable onPress={closeExport} style={styles.primaryButton}>
           <Text style={styles.primaryButtonText}>Back</Text>
         </Pressable>
       </SafeAreaView>
@@ -446,11 +465,6 @@ export function ExportScreen({
     });
   };
 
-  const cancelExport = () => {
-    canceled.current = true;
-    abortController.current?.abort();
-  };
-
   const displayedDimensions = activeJob?.dimensions ?? selectedDimensions;
   const displayedOutputType = activeJob?.outputType ?? outputType;
   const displayedPreset = activeJob?.preset ?? preset;
@@ -458,15 +472,7 @@ export function ExportScreen({
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
-        <IconButton
-          icon="arrow-back"
-          onPress={() => {
-            if (exporting) {
-              cancelExport();
-            }
-            onBack();
-          }}
-        />
+        <IconButton icon="arrow-back" onPress={closeExport} />
         <Text style={styles.headerTitle}>Export</Text>
         <View style={styles.headerSpacer} />
       </View>

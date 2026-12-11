@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,8 +21,8 @@ import type {
   CollageLayer,
   LayerTransform,
 } from '../types/collage';
-import type { SnapGuide, TransformMode } from '../utils/collage';
-import { playbackTime, setClockRunning, type PlaybackClock } from '../utils/playback';
+import { getLayerRenderBounds, type SnapGuide, type TransformMode } from '../utils/collage';
+import { mediaRenderKey, playbackTime, setClockRunning, type PlaybackClock } from '../utils/playback';
 import { useHoldDrag } from '../utils/useHoldDrag';
 import { CollageCanvas } from './CollageCanvas';
 import { IconButton } from './IconButton';
@@ -109,6 +110,28 @@ export function PageStrip({
   const playbackClock = useRef<PlaybackClock>({ elapsedMs: 0, startedAt: null }).current;
   const previewState = useRef({ playing: false, projectId: document.id });
   const snappedRotation = snapGuides.find((guide) => guide.axis === 'rotation');
+  const videoSourcePrefix = useId();
+  const renderedPages = useMemo(() => pageOrder.filter((page, index) =>
+    page === focusedPageIndex || (index >= visiblePages.first && index <= visiblePages.last),
+  ), [focusedPageIndex, pageOrder, visiblePages]);
+
+  const videoOwners = useMemo(() => {
+    if (Platform.OS !== 'android' || renderedPages.length < 2) {
+      return undefined;
+    }
+    const owners = new Map<string, number>();
+    for (const layer of document.layers) {
+      if (layer.type !== 'media' || !layer.visible || !mediaRenderKey(layer)) {
+        continue;
+      }
+      const bounds = getLayerRenderBounds(layer, ratio.width / ratio.height);
+      const owner = renderedPages.find((page) => bounds.x + bounds.width > page && bounds.x < page + 1);
+      if (owner !== undefined) {
+        owners.set(layer.id, owner);
+      }
+    }
+    return owners;
+  }, [document.layers, ratio.width, ratio.height, renderedPages]);
 
   useLayoutEffect(() => {
     if (previewState.current.projectId !== document.id ||
@@ -279,10 +302,9 @@ export function PageStrip({
             pageWidth={pageWidth}
             previewing={previewing}
             playbackClock={playbackClock}
-            renderCanvas={
-              focusedPageIndex === logicalPageIndex ||
-              (displayIndex >= visiblePages.first && displayIndex <= visiblePages.last)
-            }
+            renderCanvas={renderedPages.includes(logicalPageIndex)}
+            videoOwners={videoOwners}
+            videoSourcePrefix={videoSourcePrefix}
             selectedLayerId={
               focusedPageIndex === logicalPageIndex ? selectedLayerId : null
             }
@@ -339,6 +361,8 @@ interface PageSlotProps {
   previewing: boolean;
   playbackClock: PlaybackClock;
   renderCanvas: boolean;
+  videoOwners?: ReadonlyMap<string, number>;
+  videoSourcePrefix: string;
   selectedLayerId: string | null;
   snapEnabled: boolean;
   snapGuides: readonly SnapGuide[];
@@ -370,6 +394,8 @@ function PageSlot({
   previewing,
   playbackClock,
   renderCanvas,
+  videoOwners,
+  videoSourcePrefix,
   selectedLayerId,
   snapEnabled,
   snapGuides,
@@ -475,6 +501,8 @@ function PageSlot({
           onUpdateTransform={onUpdateTransform}
           pageCount={pageCount}
           pageIndex={logicalPageIndex}
+          videoOwners={videoOwners}
+          videoSourcePrefix={videoSourcePrefix}
           selectedLayerId={selectedLayerId}
           snapEnabled={snapEnabled}
           snapGuides={snapGuides}
