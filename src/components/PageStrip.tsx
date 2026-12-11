@@ -22,6 +22,7 @@ import type {
 } from '../types/collage';
 import type { SnapGuide, TransformMode } from '../utils/collage';
 import { playbackTime, setClockRunning, type PlaybackClock } from '../utils/playback';
+import { useHoldDrag } from '../utils/useHoldDrag';
 import { CollageCanvas } from './CollageCanvas';
 import { IconButton } from './IconButton';
 
@@ -95,7 +96,8 @@ export function PageStrip({
   const pageCount = Math.max(1, document.canvas.pageCount ?? 1);
   const pageGap = 2;
   const sidePadding = Math.max(16, windowWidth / 2 - pageWidth / 2);
-  const [scrollEnabled, setScrollEnabled] = useState(true);
+  const [transforming, setTransforming] = useState(false);
+  const [reordering, setReordering] = useState(false);
   const scrollRef = useRef<ScrollView | null>(null);
   const viewportWidth = useRef(windowWidth);
   const scrollOffset = useRef(0);
@@ -152,12 +154,12 @@ export function PageStrip({
 
   const handleTransformStart = useCallback(() => {
     lastTransform.current = null;
-    setScrollEnabled(false);
+    setTransforming(true);
     onTransformStart();
   }, [onTransformStart]);
 
   const handleTransformEnd = useCallback(() => {
-    setScrollEnabled(true);
+    setTransforming(false);
     const transform = lastTransform.current;
     lastTransform.current = null;
     if (transform) {
@@ -202,8 +204,8 @@ export function PageStrip({
   const pinchResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponderCapture: (_, gesture) =>
-          gesture.numberActiveTouches >= 2,
+        onMoveShouldSetPanResponderCapture: (event) =>
+          event.nativeEvent.touches.length >= 2,
         onPanResponderGrant: (event) => {
           pinchStartDistance.current = distanceBetweenTouches(
             event.nativeEvent.touches,
@@ -255,7 +257,7 @@ export function PageStrip({
         horizontal
         onScroll={handleScroll}
         scrollEventThrottle={16}
-        scrollEnabled={scrollEnabled}
+        scrollEnabled={!transforming && !reordering}
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
       >
@@ -290,6 +292,7 @@ export function PageStrip({
             onDeletePage={onDeletePage}
             onDuplicateLayer={onDuplicateLayer}
             onFocusPage={onFocusPage}
+            onReorderActiveChange={setReordering}
             onReorderPages={onReorderPages}
             onRequestFill={onRequestFill}
             onSelectLayer={onSelectLayer}
@@ -352,6 +355,7 @@ interface PageSlotProps {
   onToggleLock: (layerId: string) => void;
   onToggleSnap: () => void;
   onDeletePage: (pageIndex: number) => void;
+  onReorderActiveChange: (active: boolean) => void;
   onReorderPages: (fromPageIndex: number, toDisplayIndex: number) => void;
 }
 
@@ -380,10 +384,10 @@ function PageSlot({
   onToggleLock,
   onToggleSnap,
   onDeletePage,
+  onReorderActiveChange,
   onReorderPages,
 }: PageSlotProps): React.JSX.Element {
-  const dragTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragging = useRef(false);
+  const dragStartIndex = useRef(displayIndex);
   const lastDropIndex = useRef(displayIndex);
   const [isDragging, setIsDragging] = useState(false);
   const pageGap = 2;
@@ -399,72 +403,33 @@ function PageSlot({
     [logicalPageIndex, onFocusPage, onSelectLayer],
   );
 
-  const reorderResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          lastDropIndex.current = displayIndex;
-          dragTimer.current = setTimeout(() => {
-            dragging.current = true;
-            setIsDragging(true);
-            onFocusPage(logicalPageIndex);
-          }, 360);
-        },
-        onPanResponderMove: (_, gesture) => {
-          if (!dragging.current) {
-            if (Math.abs(gesture.dx) > 8 || Math.abs(gesture.dy) > 8) {
-              if (dragTimer.current) {
-                clearTimeout(dragTimer.current);
-                dragTimer.current = null;
-              }
-            }
-            return;
-          }
-          const targetIndex = Math.min(
-            Math.max(
-              displayIndex + Math.round(gesture.dx / (pageWidth + pageGap)),
-              0,
-            ),
-            pageCount - 1,
-          );
-          if (targetIndex !== lastDropIndex.current) {
-            lastDropIndex.current = targetIndex;
-            onReorderPages(logicalPageIndex, targetIndex);
-          }
-        },
-        onPanResponderRelease: () => {
-          const wasDragging = dragging.current;
-          if (dragTimer.current) {
-            clearTimeout(dragTimer.current);
-            dragTimer.current = null;
-          }
-          dragging.current = false;
-          setIsDragging(false);
-          if (!wasDragging) {
-            onFocusPage(logicalPageIndex);
-            onSelectLayer(null);
-          }
-        },
-        onPanResponderTerminate: () => {
-          if (dragTimer.current) {
-            clearTimeout(dragTimer.current);
-            dragTimer.current = null;
-          }
-          dragging.current = false;
-          setIsDragging(false);
-        },
-      }),
-    [
-      displayIndex,
-      logicalPageIndex,
-      onFocusPage,
-      onReorderPages,
-      onSelectLayer,
-      pageCount,
-      pageWidth,
-    ],
-  );
+  const reorderHandlers = useHoldDrag({
+    onHold: () => {
+      dragStartIndex.current = displayIndex;
+      lastDropIndex.current = displayIndex;
+      setIsDragging(true);
+      onReorderActiveChange(true);
+      onFocusPage(logicalPageIndex);
+    },
+    onDrag: (gesture) => {
+      const targetIndex = Math.min(
+        Math.max(dragStartIndex.current + Math.round(gesture.dx / (pageWidth + pageGap)), 0),
+        pageCount - 1,
+      );
+      if (targetIndex !== lastDropIndex.current) {
+        lastDropIndex.current = targetIndex;
+        onReorderPages(logicalPageIndex, targetIndex);
+      }
+    },
+    onFinish: () => {
+      setIsDragging(false);
+      onReorderActiveChange(false);
+    },
+    onTap: () => {
+      onFocusPage(logicalPageIndex);
+      onSelectLayer(null);
+    },
+  });
 
   return (
     <View
@@ -476,7 +441,7 @@ function PageSlot({
       ]}
     >
       <View style={styles.pageHeader}>
-        <View {...reorderResponder.panHandlers} style={styles.pageHandle}>
+        <View {...reorderHandlers} style={styles.pageHandle}>
           <Ionicons color={focused ? colors.accent : colors.textMuted} name="reorder-three" size={16} />
           <Text numberOfLines={1} style={[styles.pageLabel, focused && styles.pageLabelFocused]}>
             Page {displayIndex + 1}

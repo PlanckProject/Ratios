@@ -13,6 +13,7 @@ android/
 ios/
 
 # Native build outputs
+/exports/
 *.apk
 *.aab
 *.ipa

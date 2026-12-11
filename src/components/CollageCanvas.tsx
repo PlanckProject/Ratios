@@ -464,17 +464,17 @@ const LayerChrome = memo(function LayerChrome({
     callbacksRef.current.onTransformEnd?.();
   }, [flushTransform]);
 
+  const beginGesture = useCallback(() => {
+    origin.current = { ...layerRef.current.transform };
+    setTransforming(true);
+    callbacksRef.current.onSelect?.(layerRef.current.id);
+    callbacksRef.current.onTransformStart?.();
+  }, []);
+
   const responders = useMemo(() => {
     if (!canDrag) {
       return null;
     }
-
-    const begin = () => {
-      origin.current = { ...layerRef.current.transform };
-      setTransforming(true);
-      callbacksRef.current.onSelect?.(layerRef.current.id);
-      callbacksRef.current.onTransformStart?.();
-    };
 
     const delta = (gesture: PanResponderGestureState) => ({
       dx: gesture.dx / canvasSize.width,
@@ -490,6 +490,26 @@ const LayerChrome = memo(function LayerChrome({
       }, 'move');
     };
 
+    const move = PanResponder.create({
+      onStartShouldSetPanResponder: (event) =>
+        event.nativeEvent.touches.length === 1 && !layerRef.current.locked,
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onPanResponderGrant: beginGesture,
+      onPanResponderMove: (_, gesture) => moveTo(gesture),
+      onPanResponderRelease: (_, gesture) => {
+        const { dx, dy } = delta(gesture);
+        const current = layerRef.current;
+        if (Math.abs(dx) + Math.abs(dy) > 0.004) {
+          moveTo(gesture);
+        } else if (current.type === 'media' && !current.source) {
+          callbacksRef.current.onRequestFill?.(current.id);
+        }
+        finishGesture();
+      },
+      onPanResponderTerminate: finishGesture,
+    });
+
     const resizeTo = (corner: ResizeCorner, gesture: PanResponderGestureState) => {
       const { dx, dy } = delta(gesture);
       const current = layerRef.current;
@@ -503,32 +523,6 @@ const LayerChrome = memo(function LayerChrome({
       ), 'resize');
     };
 
-    const createMove = () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () =>
-          selected && !layerRef.current.locked,
-        onMoveShouldSetPanResponder: () =>
-          selected && !layerRef.current.locked,
-        onPanResponderTerminationRequest: () => false,
-        onShouldBlockNativeResponder: () => true,
-        onPanResponderGrant: begin,
-        onPanResponderMove: (_, gesture) => moveTo(gesture),
-        onPanResponderRelease: (_, gesture) => {
-          const { dx, dy } = delta(gesture);
-          const moved = Math.abs(dx) + Math.abs(dy) > 0.004;
-          if (moved) {
-            moveTo(gesture);
-          } else if (
-            layerRef.current.type === 'media' &&
-            !layerRef.current.source
-          ) {
-            callbacksRef.current.onRequestFill?.(layerRef.current.id);
-          }
-          finishGesture();
-        },
-        onPanResponderTerminate: finishGesture,
-      });
-
     const createCorner = (corner: ResizeCorner) =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => !layerRef.current.locked,
@@ -536,7 +530,7 @@ const LayerChrome = memo(function LayerChrome({
         onMoveShouldSetPanResponder: () => !layerRef.current.locked,
         onPanResponderTerminationRequest: () => false,
         onShouldBlockNativeResponder: () => true,
-        onPanResponderGrant: begin,
+        onPanResponderGrant: beginGesture,
         onPanResponderMove: (_, gesture) => resizeTo(corner, gesture),
         onPanResponderRelease: (_, gesture) => {
           resizeTo(corner, gesture);
@@ -551,7 +545,7 @@ const LayerChrome = memo(function LayerChrome({
       onMoveShouldSetPanResponder: () => !layerRef.current.locked,
       onPanResponderTerminationRequest: () => false,
       onShouldBlockNativeResponder: () => true,
-      onPanResponderGrant: begin,
+      onPanResponderGrant: beginGesture,
       onPanResponderMove: (_, gesture) => {
         const { dx } = delta(gesture);
         scheduleTransform({
@@ -571,7 +565,7 @@ const LayerChrome = memo(function LayerChrome({
     });
 
     return {
-      move: createMove(),
+      move,
       nw: createCorner('nw'),
       ne: createCorner('ne'),
       sw: createCorner('sw'),
@@ -579,13 +573,13 @@ const LayerChrome = memo(function LayerChrome({
       rotate,
     };
   }, [
+    beginGesture,
     canDrag,
     canvasSize.height,
     canvasSize.width,
     finishGesture,
     pageCount,
     scheduleTransform,
-    selected,
   ]);
 
   if (

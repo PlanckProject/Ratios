@@ -67,6 +67,8 @@ into project storage; preview and export require internet access.
   opacity, blur, and offsets. Styles are preserved in projects, templates, and exports
 - Multi-page projects with shared coordinates: layers may cross page boundaries and are clipped
   into the correct portion of each exported image or video; selection follows cross-page drags
+- Swipe horizontally to browse pages. Tap an unlocked layer to select it, then drag it to
+  move it. Hold a page header to reorder pages.
 - Page delete controls sit directly above the canvas and remain accessible when zoomed
 - Text layers with style, alignment, color, and lightweight fade, rise, pulse, and typewriter animations
 - Basic and elegant shapes, plus blossoms, daisies, lotus, leaves, clover, laurel wreaths,
