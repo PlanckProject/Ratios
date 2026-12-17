@@ -25,8 +25,9 @@ registerHooks({
 });
 
 const {
-  createBlankProject, createMediaLayer, createShapeLayer, createTextLayer, fillMediaSlots,
-  getLayerBounds, getLayerRenderBounds, instantiateTemplate, projectToTemplate, snapLayerTransformWithGuides,
+  clampLayerPosition, createBlankProject, createMediaLayer, createShapeLayer, createTextLayer,
+  fillMediaSlots, getLayerBounds, getLayerRenderBounds, instantiateTemplate, projectToTemplate,
+  resolvePageDurationMs, snapLayerTransformWithGuides, syncDocumentDuration,
 } = require(path.join(__dirname, '..', 'src', 'utils', 'collage.ts'));
 const { BUILTIN_TEMPLATES } = require(path.join(__dirname, '..', 'src', 'data', 'templates.ts'));
 const { createSliderGesture } = require(path.join(__dirname, '..', 'src', 'utils', 'sliderGesture.ts'));
@@ -34,7 +35,12 @@ const { SHAPES, SHAPE_IDS, SHAPE_ARTWORK_LICENSE } =
   require(path.join(__dirname, '..', 'src', 'constants', 'shapes.ts'));
 const { parseCollageDocument } =
   require(path.join(__dirname, '..', 'src', 'services', 'jsonTransfer.ts'));
-const { mediaRenderKey } = require(path.join(__dirname, '..', 'src', 'utils', 'playback.ts'));
+const {
+  formatVideoDuration, formatVideoTimestamp, isVideoLayer, mediaRenderKey,
+  MIN_VIDEO_SEGMENT_MS, resetVideoTrim, resolveTrimDragMode, resolveVideoTrim,
+  setVideoSegmentEnd, setVideoSegmentLength, setVideoSegmentStart, shiftVideoSegment,
+  videoSegmentDurationMs, videoTimeMs,
+} = require(path.join(__dirname, '..', 'src', 'utils', 'playback.ts'));
 const { shapeContentEqual, shapeStyleOutsets } = require(path.join(__dirname, '..', 'src', 'utils', 'shapeStyle.ts'));
 const { validateSvg } = require(path.join(__dirname, '..', 'src', 'utils', 'svg.ts'));
 
@@ -443,4 +449,159 @@ test('picked files fill compatible slots without changing the layout or adding l
   const unmatched = fillMediaSlots(layers, [photo.id], [video]);
   assert.deepEqual(unmatched.layers, layers);
   assert.deepEqual(unmatched.unused, [video]);
+});
+
+test('isVideoLayer identifies video media layers and excludes images, text, and shapes', () => {
+  const videoSlot = createMediaLayer('video');
+  const videoByMime = {
+    ...createMediaLayer('any'),
+    source: { uri: 'file:///clip.mp4', mimeType: 'video/mp4', role: 'user' },
+  };
+  const imageLayer = {
+    ...createMediaLayer('image'),
+    source: { uri: 'file:///photo.jpg', mimeType: 'image/jpeg', role: 'user' },
+  };
+  const emptyAny = createMediaLayer('any');
+  assert.equal(isVideoLayer(videoSlot), true);
+  assert.equal(isVideoLayer(videoByMime), true);
+  assert.equal(isVideoLayer(imageLayer), false);
+  assert.equal(isVideoLayer(emptyAny), false);
+  assert.equal(isVideoLayer(createTextLayer('Hi')), false);
+  assert.equal(isVideoLayer(createShapeLayer('heart')), false);
+});
+
+test('video trim helpers edit length, segment position, and bounds safely', () => {
+  const base = createMediaLayer('video').playback;
+  const duration = 20000;
+
+  assert.deepEqual(resolveVideoTrim(base, duration), {
+    startMs: 0,
+    endMs: 20000,
+    lengthMs: 20000,
+    durationMs: 20000,
+    minLengthMs: MIN_VIDEO_SEGMENT_MS,
+    isTrimmed: false,
+  });
+
+  const shortened = setVideoSegmentLength(base, 5000, duration);
+  assert.equal(shortened.trimStartMs, 0);
+  assert.equal(shortened.trimEndMs, 5000);
+
+  const shifted = shiftVideoSegment(shortened, 9000, duration);
+  assert.equal(shifted.trimStartMs, 9000);
+  assert.equal(shifted.trimEndMs, 14000);
+
+  const clampedShift = shiftVideoSegment(shortened, 18000, duration);
+  assert.equal(clampedShift.trimStartMs, 15000);
+  assert.equal(clampedShift.trimEndMs, 20000);
+
+  const extendedNearEnd = setVideoSegmentLength(clampedShift, 8000, duration);
+  assert.equal(extendedNearEnd.trimStartMs, 12000);
+  assert.equal(extendedNearEnd.trimEndMs, 20000);
+
+  const trimmedStart = setVideoSegmentStart(shifted, 13950, duration);
+  assert.equal(trimmedStart.trimStartMs, 14000 - MIN_VIDEO_SEGMENT_MS);
+  assert.equal(trimmedStart.trimEndMs, 14000);
+
+  const trimmedEnd = setVideoSegmentEnd(shifted, 9050, duration);
+  assert.equal(trimmedEnd.trimStartMs, 9000);
+  assert.equal(trimmedEnd.trimEndMs, 9000 + MIN_VIDEO_SEGMENT_MS);
+
+  const backToFull = setVideoSegmentLength(shifted, 25000, duration);
+  assert.equal(backToFull.trimStartMs, 0);
+  assert.equal(backToFull.trimEndMs, undefined);
+
+  const reset = resetVideoTrim(shifted);
+  assert.equal(reset.trimStartMs, 0);
+  assert.equal(reset.trimEndMs, undefined);
+
+  const shortClip = resolveVideoTrim(base, 120);
+  assert.equal(shortClip.minLengthMs, 120);
+  assert.equal(shortClip.lengthMs, 120);
+});
+
+test('trim range drag mode detects handles, segment body, and outside jumps', () => {
+  assert.equal(resolveTrimDragMode(108, 108, 208, 116, 200), 'start');
+  assert.equal(resolveTrimDragMode(208, 108, 208, 116, 200), 'end');
+  assert.equal(resolveTrimDragMode(158, 108, 208, 116, 200), 'move');
+  assert.equal(resolveTrimDragMode(30, 108, 208, 116, 200), 'jump');
+  assert.equal(resolveTrimDragMode(280, 108, 208, 116, 200), 'jump');
+});
+
+test('videoTimeMs respects trimmed segment bounds for looping and non-looping playback', () => {
+  const layer = {
+    ...createMediaLayer('video'),
+    source: { uri: 'file:///clip.mp4', durationMs: 20000, role: 'user' },
+    playback: { muted: true, loop: true, speed: 1, trimStartMs: 5000, trimEndMs: 10000 },
+  };
+  assert.equal(videoTimeMs(layer, 0), 5000);
+  assert.equal(videoTimeMs(layer, 2500), 7500);
+  assert.equal(videoTimeMs(layer, 6000), 6000);
+
+  const nonLooping = { ...layer, playback: { ...layer.playback, loop: false } };
+  assert.equal(videoTimeMs(nonLooping, 6000), 9999);
+});
+
+test('syncDocumentDuration and resolvePageDurationMs keep timings valid for export and JSON', () => {
+  const video = {
+    ...createMediaLayer('video', { x: 0.1, y: 0.1, width: 0.8, height: 0.8 }),
+    source: { uri: 'file:///clip.mp4', durationMs: 20000, role: 'user' },
+    playback: { muted: true, loop: true, speed: 1, trimStartMs: 4000, trimEndMs: 16000 },
+  };
+  const caption = createTextLayer('Summer');
+  const longerDoc = syncDocumentDuration(documentWith([video, caption]));
+  assert.equal(longerDoc.canvas.durationMs, 12000);
+  assert.deepEqual(longerDoc.layers[0].timing, { startMs: 0, endMs: 12000 });
+  assert.deepEqual(longerDoc.layers[1].timing, { startMs: 0, endMs: 12000 });
+
+  const trimmedShorter = {
+    ...longerDoc,
+    layers: [
+      { ...longerDoc.layers[0], playback: { ...video.playback, trimStartMs: 5000, trimEndMs: 8500 } },
+      longerDoc.layers[1],
+    ],
+  };
+  const shorterDoc = syncDocumentDuration(trimmedShorter);
+  assert.equal(shorterDoc.canvas.durationMs, 3500);
+  assert.deepEqual(shorterDoc.layers[0].timing, { startMs: 0, endMs: 3500 });
+  assert.deepEqual(shorterDoc.layers[1].timing, { startMs: 0, endMs: 3500 });
+
+  const parsed = parseCollageDocument(JSON.parse(JSON.stringify(shorterDoc)));
+  assert.equal(parsed.canvas.durationMs, 3500);
+  assert.equal(parsed.layers[0].playback.trimStartMs, 5000);
+  assert.equal(parsed.layers[0].playback.trimEndMs, 8500);
+
+  const page2Video = {
+    ...createMediaLayer('video', { x: 1.1, y: 0.1, width: 0.8, height: 0.8 }),
+    source: { uri: 'file:///clip2.mp4', durationMs: 15000, role: 'user' },
+    playback: { muted: true, loop: true, speed: 1, trimStartMs: 0, trimEndMs: 9000 },
+  };
+  const multiPage = syncDocumentDuration({
+    ...shorterDoc,
+    canvas: { ...shorterDoc.canvas, pageCount: 2, pageOrder: [0, 1] },
+    layers: [...shorterDoc.layers, page2Video],
+  });
+  assert.equal(multiPage.canvas.durationMs, 9000);
+  assert.equal(resolvePageDurationMs(multiPage, 0), 3500);
+  assert.equal(resolvePageDurationMs(multiPage, 1), 9000);
+  assert.equal(videoSegmentDurationMs(page2Video), 9000);
+});
+
+test('video time formatters produce compact readable timestamps and durations', () => {
+  assert.equal(formatVideoTimestamp(0), '0:00.0');
+  assert.equal(formatVideoTimestamp(4250), '0:04.3');
+  assert.equal(formatVideoTimestamp(75400), '1:15.4');
+  assert.equal(formatVideoDuration(5000), '5.0s');
+  assert.equal(formatVideoDuration(65200), '1m 5.2s');
+});
+
+test('clampLayerPosition allows panning far beyond canvas edges within schema bounds', () => {
+  const wide = createMediaLayer('image', { x: -12.5, y: -8.25, width: 2.5, height: 2.0 });
+  const movedWide = clampLayerPosition(wide.transform, 1, 1);
+  close(movedWide.x, -12.5);
+  close(movedWide.y, -8.25);
+
+  const far = clampLayerPosition({ ...wide.transform, x: -2000, y: 2000 }, 1, 1);
+  close(far.x, -1000);
+  close(far.y, 1000);
 });

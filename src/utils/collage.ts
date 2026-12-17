@@ -2,6 +2,7 @@ import { ASPECT_RATIOS, getExportDimensions } from '../constants/ratios';
 import { defaultShapeFill, SHAPES, type BuiltInShape } from '../constants/shapes';
 import { colors } from '../constants/theme';
 import { mediaStyleOutsets } from './mediaStyle';
+import { videoSegmentDurationMs } from './playback';
 import { shapeStyleOutsets } from './shapeStyle';
 import type {
   AspectRatioId,
@@ -18,7 +19,7 @@ import type {
   TextLayer,
 } from '../types/collage';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 
 export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
 export type TransformMode = 'move' | 'resize' | 'rotate';
@@ -196,6 +197,18 @@ export function getLayerBounds(
     y: transform.y + (transform.height - height) / 2,
     width,
     height,
+  };
+}
+
+export function clampLayerPosition(
+  transform: LayerTransform,
+  _pageCount?: number,
+  _canvasAspect?: number,
+): LayerTransform {
+  return {
+    ...transform,
+    x: Math.min(Math.max(transform.x, -1000), 1000),
+    y: Math.min(Math.max(transform.y, -1000), 1000),
   };
 }
 
@@ -836,6 +849,90 @@ export function changeCanvasRatio<TDocument extends CollageDocument>(
         : layer,
     ),
     updatedAt: timestamp(),
+  };
+}
+
+export function resolvePageDurationMs(
+  document: CollageDocument,
+  pageIndex: number,
+  videoDurations?: Readonly<Record<string, number>>,
+): number {
+  const ratio = ASPECT_RATIOS[document.canvas.aspectRatio];
+  const canvasAspect = ratio.width / ratio.height;
+  const durations: number[] = [];
+  for (const layer of document.layers) {
+    if (!layer.visible) {
+      continue;
+    }
+    const bounds = getLayerRenderBounds(layer, canvasAspect);
+    if (!(bounds.x + bounds.width > pageIndex && bounds.x < pageIndex + 1)) {
+      continue;
+    }
+    const duration = videoSegmentDurationMs(
+      layer,
+      layer.type === 'media' && layer.source ? videoDurations?.[layer.source.uri] : undefined,
+    );
+    if (duration !== null) {
+      durations.push(duration);
+    }
+  }
+  if (!durations.length) {
+    return document.canvas.durationMs;
+  }
+  return Math.min(Math.max(100, Math.max(...durations)), 86_400_000);
+}
+
+export function syncDocumentDuration<TDocument extends CollageDocument>(
+  document: TDocument,
+  videoDurations?: Readonly<Record<string, number>>,
+): TDocument {
+  const previousDuration = document.canvas.durationMs;
+  const durations: number[] = [];
+  for (const layer of document.layers) {
+    if (!layer.visible) {
+      continue;
+    }
+    const duration = videoSegmentDurationMs(
+      layer,
+      layer.type === 'media' && layer.source ? videoDurations?.[layer.source.uri] : undefined,
+    );
+    if (duration !== null) {
+      durations.push(duration);
+    }
+  }
+  const targetDuration = durations.length
+    ? Math.min(Math.max(100, Math.max(...durations)), 86_400_000)
+    : previousDuration;
+
+  let layersChanged = false;
+  const nextLayers = document.layers.map((layer) => {
+    const fullSpan = layer.timing.startMs === 0 && layer.timing.endMs === previousDuration;
+    const nextStart = fullSpan ? 0 : Math.min(Math.max(0, layer.timing.startMs), targetDuration);
+    const nextEnd = fullSpan
+      ? targetDuration
+      : Math.min(Math.max(nextStart, layer.timing.endMs), targetDuration);
+    if (nextStart === layer.timing.startMs && nextEnd === layer.timing.endMs) {
+      return layer;
+    }
+    layersChanged = true;
+    return {
+      ...layer,
+      timing: {
+        startMs: nextStart,
+        endMs: nextEnd,
+      },
+    };
+  });
+
+  if (targetDuration === previousDuration && !layersChanged) {
+    return document;
+  }
+  return {
+    ...document,
+    canvas: targetDuration === previousDuration
+      ? document.canvas
+      : { ...document.canvas, durationMs: targetDuration },
+    layers: layersChanged ? nextLayers : document.layers,
   };
 }
 

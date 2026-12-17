@@ -7,9 +7,18 @@ import { ChoiceChip } from './ChoiceChip';
 import { ColorPicker } from './ColorPicker';
 import { PropertySlider } from './PropertySlider';
 import { ShadowStyleControls } from './ShadowStyleControls';
+import { VideoTrimControls } from './VideoTrimControls';
 
 interface MediaStyleSheetProps {
   frame: MediaLayer['frame'];
+  isVideo?: boolean;
+  hasSource?: boolean;
+  playback?: MediaLayer['playback'];
+  sourceDurationMs?: number;
+  onPlaybackChange?: (
+    updater: (playback: MediaLayer['playback']) => MediaLayer['playback'],
+    previewMs?: number,
+  ) => void;
   onChange: (updater: (frame: MediaLayer['frame']) => MediaLayer['frame']) => void;
   onChangeStart: () => void;
   onChangeEnd: () => void;
@@ -17,6 +26,11 @@ interface MediaStyleSheetProps {
 
 export function MediaStyleSheet({
   frame,
+  isVideo = false,
+  hasSource = false,
+  playback,
+  sourceDurationMs,
+  onPlaybackChange,
   onChange,
   onChangeStart,
   onChangeEnd,
@@ -26,6 +40,15 @@ export function MediaStyleSheet({
   const borderEnabled = frame.borderWidth > 0 && frame.borderOpacity > 0;
   return (
     <>
+      {isVideo && playback && onPlaybackChange ? (
+        <VideoTrimControls
+          {...sliderEvents}
+          durationMs={sourceDurationMs}
+          hasSource={hasSource}
+          onChange={onPlaybackChange}
+          playback={playback}
+        />
+      ) : null}
       <Text style={styles.label}>Corners</Text>
       <View style={styles.choices}>
         <ChoiceChip

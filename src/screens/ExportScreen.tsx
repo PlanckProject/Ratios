@@ -26,8 +26,13 @@ import {
 } from '../constants/ratios';
 import { colors, radius } from '../constants/theme';
 import { useCollages } from '../store/CollageProvider';
-import { getLayerRenderBounds, getPageOrder } from '../utils/collage';
-import { mediaRenderKey, type MediaRenderState, type MediaStatusListener } from '../utils/playback';
+import { getLayerRenderBounds, getPageOrder, resolvePageDurationMs } from '../utils/collage';
+import {
+  formatVideoDuration,
+  mediaRenderKey,
+  type MediaRenderState,
+  type MediaStatusListener,
+} from '../utils/playback';
 
 type OutputType = 'image' | 'video';
 
@@ -198,6 +203,13 @@ export function ExportScreen({
 
   const pageCount = Math.max(1, project.canvas.pageCount ?? 1);
   const pageOrder = getPageOrder(project);
+  const pageDurations = pageOrder.map((logicalIndex) => resolvePageDurationMs(project, logicalIndex));
+  const firstPageDurationMs = pageDurations[0] ?? project.canvas.durationMs;
+  const maxPageDurationMs = Math.max(...pageDurations, project.canvas.durationMs);
+  const uniformDuration = pageDurations.every((duration) => duration === firstPageDurationMs);
+  const durationLabel = uniformDuration
+    ? formatVideoDuration(firstPageDurationMs)
+    : `up to ${formatVideoDuration(maxPageDurationMs)}`;
 
   const waitForMedia = async (pageIndex: number, frameTimeMs?: number): Promise<void> => {
     const ratio = ASPECT_RATIOS[project.canvas.aspectRatio];
@@ -286,7 +298,8 @@ export function ExportScreen({
   };
 
   const exportVideo = async (job: ExportJob, pageIndex: number): Promise<string> => {
-    const durationMs = project.canvas.durationMs;
+    const logicalPageIndex = pageOrder[pageIndex] ?? pageIndex;
+    const durationMs = resolvePageDurationMs(project, logicalPageIndex);
     const totalFrames = Math.max(
       1,
       Math.round((durationMs * job.fps) / 1000),
@@ -562,7 +575,7 @@ export function ExportScreen({
                 ? `Lossless PNG · ${pageCount} page${pageCount === 1 ? '' : 's'}`
                 : `H.264 · ${renderJob?.fps ?? project.canvas.fps} fps · ${
                     displayedPreset === 'max' ? '45' : '16'
-                  } Mbps · ${pageCount} page${pageCount === 1 ? '' : 's'}`}
+                  } Mbps · ${durationLabel} · ${pageCount} page${pageCount === 1 ? '' : 's'}`}
             </Text>
           </View>
           <View style={styles.ratioBadge}>

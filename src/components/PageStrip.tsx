@@ -22,7 +22,13 @@ import type {
   LayerTransform,
 } from '../types/collage';
 import { getLayerRenderBounds, type SnapGuide, type TransformMode } from '../utils/collage';
-import { mediaRenderKey, playbackTime, setClockRunning, type PlaybackClock } from '../utils/playback';
+import {
+  mediaRenderKey,
+  playbackTime,
+  setClockRunning,
+  type PlaybackClock,
+  type VideoDurationListener,
+} from '../utils/playback';
 import { useHoldDrag } from '../utils/useHoldDrag';
 import { CollageCanvas } from './CollageCanvas';
 import { IconButton } from './IconButton';
@@ -50,6 +56,8 @@ interface PageStripProps {
   onAddPage: () => void;
   onDeletePage: (pageIndex: number) => void;
   onReorderPages: (fromPageIndex: number, toDisplayIndex: number) => void;
+  onVideoDuration?: VideoDurationListener;
+  videoScrubPreview?: { layerId: string; timeMs: number } | null;
 }
 
 function distanceBetweenTouches(
@@ -84,6 +92,8 @@ export function PageStrip({
   onAddPage,
   onDeletePage,
   onReorderPages,
+  onVideoDuration,
+  videoScrubPreview,
 }: PageStripProps): React.JSX.Element {
   const { width: windowWidth } = useWindowDimensions();
   const ratio = ASPECT_RATIOS[document.canvas.aspectRatio];
@@ -323,6 +333,8 @@ export function PageStrip({
             onTransformEnd={handleTransformEnd}
             onTransformStart={handleTransformStart}
             onUpdateTransform={handleUpdateTransform}
+            onVideoDuration={onVideoDuration}
+            videoScrubPreview={videoScrubPreview}
           />
         ))}
         <Pressable
@@ -381,6 +393,8 @@ interface PageSlotProps {
   onDeletePage: (pageIndex: number) => void;
   onReorderActiveChange: (active: boolean) => void;
   onReorderPages: (fromPageIndex: number, toDisplayIndex: number) => void;
+  onVideoDuration?: VideoDurationListener;
+  videoScrubPreview?: { layerId: string; timeMs: number } | null;
 }
 
 function PageSlot({
@@ -412,6 +426,8 @@ function PageSlot({
   onDeletePage,
   onReorderActiveChange,
   onReorderPages,
+  onVideoDuration,
+  videoScrubPreview,
 }: PageSlotProps): React.JSX.Element {
   const dragStartIndex = useRef(displayIndex);
   const lastDropIndex = useRef(displayIndex);
@@ -499,9 +515,11 @@ function PageSlot({
           onTransformEnd={onTransformEnd}
           onTransformStart={onTransformStart}
           onUpdateTransform={onUpdateTransform}
+          onVideoDuration={onVideoDuration}
           pageCount={pageCount}
           pageIndex={logicalPageIndex}
           videoOwners={videoOwners}
+          videoScrubPreview={videoScrubPreview}
           videoSourcePrefix={videoSourcePrefix}
           selectedLayerId={selectedLayerId}
           snapEnabled={snapEnabled}

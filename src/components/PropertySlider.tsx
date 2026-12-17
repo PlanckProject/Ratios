@@ -66,7 +66,8 @@ export function PropertySlider({
   useEffect(() => {
     if (!dragging) {
       lastValue.current = value;
-      progress.setValue(Math.min(Math.max((value - minimum) / (maximum - minimum), 0), 1));
+      const span = maximum - minimum;
+      progress.setValue(span > 0 ? Math.min(Math.max((value - minimum) / span, 0), 1) : 0);
     }
   }, [dragging, maximum, minimum, progress, value]);
 

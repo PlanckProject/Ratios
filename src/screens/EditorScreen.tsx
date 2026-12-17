@@ -47,6 +47,7 @@ import type {
 import {
   calculateRequirements,
   changeCanvasRatio,
+  clampLayerPosition,
   createBlankProject,
   createId,
   createMediaLayer,
@@ -63,10 +64,16 @@ import {
   scaleLayerToValue,
   snapLayerTransform,
   snapLayerTransformWithGuides,
+  syncDocumentDuration,
   updateDocumentLayers,
   type SnapGuide,
   type TransformMode,
 } from '../utils/collage';
+import {
+  isVideoLayer,
+  resetVideoTrim,
+  type VideoDurationListener,
+} from '../utils/playback';
 
 const SHEET_TITLES = {
   add: 'New layer',
@@ -126,6 +133,8 @@ export function EditorScreen({
   const [focusedPageIndex, setFocusedPageIndex] = useState(0);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [linkedScale, setLinkedScale] = useState(true);
+  const [videoDurations, setVideoDurations] = useState<Record<string, number>>({});
+  const [videoScrubPreview, setVideoScrubPreview] = useState<{ layerId: string; timeMs: number } | null>(null);
   const editorMounted = useRef(true);
 
   useEffect(() => {
@@ -165,7 +174,29 @@ export function EditorScreen({
     () => document.layers.find((layer) => layer.id === selectedLayerId) ?? null,
     [document.layers, selectedLayerId],
   );
+  const selectedIsVideo = selectedLayer !== null && isVideoLayer(selectedLayer);
+  const selectedVideoDurationMs = selectedLayer?.type === 'media' && selectedLayer.source
+    ? (selectedLayer.source.durationMs && selectedLayer.source.durationMs > 0
+        ? selectedLayer.source.durationMs
+        : videoDurations[selectedLayer.source.uri])
+    : undefined;
   const ratioLocked = selectedLayer?.type === 'media' && selectedLayer.crop.aspectRatio !== 'free';
+
+  useEffect(() => {
+    setVideoScrubPreview(null);
+  }, [selectedLayerId, sheet]);
+
+  const handleVideoDuration = useCallback<VideoDurationListener>((_layerId, sourceUri, durationMs) => {
+    if (!sourceUri || !Number.isFinite(durationMs) || durationMs <= 0) {
+      return;
+    }
+    const rounded = Math.round(durationMs);
+    setVideoDurations((current) =>
+      current[sourceUri] !== undefined && Math.abs(current[sourceUri] - rounded) < 50
+        ? current
+        : { ...current, [sourceUri]: rounded },
+    );
+  }, []);
 
   const commit = useCallback((updater: (current: CollageProject) => CollageProject) => {
     const current = documentRef.current;
@@ -279,8 +310,59 @@ export function EditorScreen({
     transformSnapshot.current = null;
     transformChanged.current = false;
     setSnapGuides([]);
+    setVideoScrubPreview(null);
     updateProject(documentRef.current);
   }, [updateProject]);
+
+  const updateVideoPlayback = useCallback(
+    (
+      layerId: string,
+      updater: (playback: MediaLayer['playback']) => MediaLayer['playback'],
+      resolvedDurationMs?: number,
+    ) => {
+      commit((current) => {
+        let changed = false;
+        const nextLayers = current.layers.map((layer) => {
+          if (layer.id !== layerId || layer.type !== 'media') {
+            return layer;
+          }
+          const nextPlayback = updater(layer.playback);
+          const needsDurationBackfill = Boolean(
+            layer.source &&
+            (!layer.source.durationMs || layer.source.durationMs <= 0) &&
+            resolvedDurationMs &&
+            resolvedDurationMs > 0,
+          );
+          const playbackChanged =
+            nextPlayback.trimStartMs !== layer.playback.trimStartMs ||
+            nextPlayback.trimEndMs !== layer.playback.trimEndMs ||
+            nextPlayback.loop !== layer.playback.loop ||
+            nextPlayback.muted !== layer.playback.muted ||
+            nextPlayback.speed !== layer.playback.speed;
+          if (!playbackChanged && !needsDurationBackfill) {
+            return layer;
+          }
+          changed = true;
+          return {
+            ...layer,
+            source: needsDurationBackfill && layer.source
+              ? { ...layer.source, durationMs: resolvedDurationMs }
+              : layer.source,
+            playback: nextPlayback,
+            metadata: { ...layer.metadata, updatedAt: new Date().toISOString() },
+          };
+        });
+        if (!changed) {
+          return current;
+        }
+        return syncDocumentDuration(
+          { ...current, layers: nextLayers, requirements: calculateRequirements(nextLayers) },
+          videoDurations,
+        );
+      });
+    },
+    [commit, videoDurations],
+  );
 
   const undo = () => {
     const previous = past.at(-1);
@@ -446,7 +528,13 @@ export function EditorScreen({
       showDialog('Layer limit reached', 'A collage can contain up to 200 layers.');
       return false;
     }
-    commit((current) => updateDocumentLayers(current, [...current.layers, layer]));
+    commit((current) => syncDocumentDuration(
+      updateDocumentLayers(current, [
+        ...current.layers,
+        { ...layer, timing: { startMs: 0, endMs: current.canvas.durationMs } },
+      ]),
+      videoDurations,
+    ));
     setSelectedLayerId(layer.id);
     return true;
   };
@@ -465,14 +553,17 @@ export function EditorScreen({
   const deleteLayer = useCallback(
     (layerId: string) => {
       commit((current) =>
-        updateDocumentLayers(
-          current,
-          current.layers.filter((layer) => layer.id !== layerId),
+        syncDocumentDuration(
+          updateDocumentLayers(
+            current,
+            current.layers.filter((layer) => layer.id !== layerId),
+          ),
+          videoDurations,
         ),
       );
       setSelectedLayerId((selected) => (selected === layerId ? null : selected));
     },
-    [commit],
+    [commit, videoDurations],
   );
 
   const duplicateLayer = useCallback(
@@ -481,15 +572,20 @@ export function EditorScreen({
       if (!source) {
         return;
       }
+      const ratio = ASPECT_RATIOS[documentRef.current.canvas.aspectRatio];
       const duplicate: CollageLayer = {
         ...source,
         id: createId(source.type),
         name: `${source.name} copy`,
-        transform: {
-          ...source.transform,
-          x: clamp(source.transform.x + 0.035, -0.2, pageCount - 0.05),
-          y: clamp(source.transform.y + 0.035, -0.2, 0.95),
-        },
+        transform: clampLayerPosition(
+          {
+            ...source.transform,
+            x: source.transform.x + 0.035,
+            y: source.transform.y + 0.035,
+          },
+          pageCount,
+          ratio.width / ratio.height,
+        ),
         metadata: {
           ...source.metadata,
           createdAt: new Date().toISOString(),
@@ -514,17 +610,25 @@ export function EditorScreen({
 
   const clearMedia = useCallback(
     (layerId: string) => {
-      updateLayer(layerId, (layer) =>
-        layer.type === 'media'
-          ? {
-              ...layer,
-              name: layer.mediaKind === 'video' ? 'Video' : 'Media',
-              source: undefined,
-            }
-          : layer,
-      );
+      commit((current) => {
+        const nextLayers = current.layers.map((layer) =>
+          layer.id === layerId && layer.type === 'media'
+            ? {
+                ...layer,
+                name: layer.mediaKind === 'video' ? 'Video' : 'Media',
+                source: undefined,
+                playback: resetVideoTrim(layer.playback),
+                metadata: { ...layer.metadata, updatedAt: new Date().toISOString() },
+              }
+            : layer,
+        );
+        return syncDocumentDuration(
+          { ...current, layers: nextLayers, requirements: calculateRequirements(nextLayers) },
+          videoDurations,
+        );
+      });
     },
-    [updateLayer],
+    [commit, videoDurations],
   );
 
   const toggleSnap = useCallback(() => {
@@ -577,7 +681,10 @@ export function EditorScreen({
         if (slotIds) {
           const { layers, unused } = fillMediaSlots(documentRef.current.layers, slotIds, assets);
           if (unused.length < assets.length) {
-            commit((current) => ({ ...current, layers, requirements: calculateRequirements(layers) }));
+            commit((current) => syncDocumentDuration(
+              { ...current, layers, requirements: calculateRequirements(layers) },
+              videoDurations,
+            ));
             unusedUris = unused.map(({ source }) => source.uri);
             if (slotIds.length === 1) {
               setSelectedLayerId(slotIds[0] ?? null);
@@ -613,13 +720,17 @@ export function EditorScreen({
                 source.fileName ?? (detectedKind === 'video' ? 'Video' : 'Image'),
               source,
               crop: { ...layer.crop, aspectRatio: originalRatioKnown ? 'original' : 'free' },
+              timing: { startMs: 0, endMs: documentRef.current.canvas.durationMs },
             });
           }
           if (documentRef.current.layers.length + newLayers.length > 200) {
             throw new Error('These files would exceed the 200-layer limit.');
           }
           commit((current) =>
-            updateDocumentLayers(current, [...current.layers, ...newLayers]),
+            syncDocumentDuration(
+              updateDocumentLayers(current, [...current.layers, ...newLayers]),
+              videoDurations,
+            ),
           );
           unusedUris = [];
           setSelectedLayerId(newLayers.at(-1)?.id ?? null);
@@ -651,7 +762,7 @@ export function EditorScreen({
         }
       }
     },
-    [commit, focusedPageIndex, showDialog],
+    [commit, focusedPageIndex, showDialog, videoDurations],
   );
 
   const requestFill = useCallback(
@@ -776,7 +887,10 @@ export function EditorScreen({
   };
 
   const applyGrid = (preset: Parameters<typeof gridLayers>[0]) => {
-    const layers = gridLayers(preset).map((layer) => placeLayerOnPage(layer));
+    const layers = gridLayers(preset).map((layer) => ({
+      ...placeLayerOnPage(layer),
+      timing: { startMs: 0, endMs: documentRef.current.canvas.durationMs },
+    }));
     if (documentRef.current.layers.length + layers.length > 200) {
       showDialog('Layer limit reached', 'This grid would exceed the 200-layer limit.');
       return;
@@ -1005,11 +1119,13 @@ export function EditorScreen({
           onTransformEnd={finishTransform}
           onTransformStart={beginTransform}
           onUpdateTransform={updateTransform}
+          onVideoDuration={handleVideoDuration}
           pageOrder={pageOrder}
           previewing={previewing}
           selectedLayerId={selectedLayerId}
           snapEnabled={document.editor.snapMediaSize}
           snapGuides={snapGuides}
+          videoScrubPreview={videoScrubPreview}
         />
       </View>
 
@@ -1686,11 +1802,21 @@ export function EditorScreen({
           {sheet === 'style' && selectedLayer?.type === 'media' ? (
             <MediaStyleSheet
               frame={selectedLayer.frame}
+              hasSource={Boolean(selectedLayer.source)}
+              isVideo={selectedIsVideo}
               onChangeStart={beginTransform}
               onChangeEnd={finishTransform}
               onChange={(updater) => updateLayer(selectedLayer.id, (layer) =>
                 layer.type === 'media' ? { ...layer, frame: updater(layer.frame) } : layer,
               )}
+              onPlaybackChange={(updater, previewMs) => {
+                updateVideoPlayback(selectedLayer.id, updater, selectedVideoDurationMs);
+                if (previewMs !== undefined) {
+                  setVideoScrubPreview({ layerId: selectedLayer.id, timeMs: previewMs });
+                }
+              }}
+              playback={selectedLayer.playback}
+              sourceDurationMs={selectedVideoDurationMs}
             />
           ) : null}
           {sheet === 'style' && selectedLayer?.type === 'shape' ? (

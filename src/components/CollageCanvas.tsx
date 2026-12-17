@@ -32,6 +32,7 @@ import type {
   TextLayer,
 } from '../types/collage';
 import {
+  clampLayerPosition,
   getLayerBounds,
   getLayerRenderBounds,
   resizeLayerByCorner,
@@ -40,14 +41,17 @@ import {
   type TransformMode,
 } from '../utils/collage';
 import {
+  isVideoLayer,
   mediaRenderKey,
   playbackTime,
+  resolveVideoTrim,
   setClockRunning,
   textAnimationPhase,
   videoTimeMs,
   type PlaybackClock,
   type MediaRenderState,
   type MediaStatusListener,
+  type VideoDurationListener,
 } from '../utils/playback';
 import { shapeContentEqual } from '../utils/shapeStyle';
 import { MediaFrame } from './MediaFrame';
@@ -57,6 +61,8 @@ import { VectorGraphic } from './VectorGraphic';
 const VideoPlaybackContext = React.createContext<{
   clock?: PlaybackClock;
   onStatusChange?: MediaStatusListener;
+  onVideoDuration?: VideoDurationListener;
+  videoScrubPreview?: { layerId: string; timeMs: number } | null;
   showStatus: boolean;
   videoOwners?: ReadonlyMap<string, number>;
   videoSourcePrefix?: string;
@@ -80,6 +86,8 @@ interface CollageCanvasProps {
   videoOwners?: ReadonlyMap<string, number>;
   videoSourcePrefix?: string;
   onMediaStatusChange?: MediaStatusListener;
+  onVideoDuration?: VideoDurationListener;
+  videoScrubPreview?: { layerId: string; timeMs: number } | null;
   showMediaStatus?: boolean;
   selectedLayerId?: string | null;
   onSelectLayer?: (layerId: string | null) => void;
@@ -121,6 +129,8 @@ export const CollageCanvas = memo(function CollageCanvas({
   videoOwners,
   videoSourcePrefix,
   onMediaStatusChange,
+  onVideoDuration,
+  videoScrubPreview,
   showMediaStatus = true,
   selectedLayerId,
   onSelectLayer,
@@ -144,11 +154,22 @@ export const CollageCanvas = memo(function CollageCanvas({
   const videoContext = useMemo(() => ({
     clock: playbackClock,
     onStatusChange: onMediaStatusChange,
+    onVideoDuration,
+    videoScrubPreview,
     showStatus: showMediaStatus,
     videoOwners,
     videoSourcePrefix,
     pageIndex: resolvedPageIndex,
-  }), [onMediaStatusChange, playbackClock, resolvedPageIndex, showMediaStatus, videoOwners, videoSourcePrefix]);
+  }), [
+    onMediaStatusChange,
+    onVideoDuration,
+    playbackClock,
+    resolvedPageIndex,
+    showMediaStatus,
+    videoOwners,
+    videoScrubPreview,
+    videoSourcePrefix,
+  ]);
   const canvasSize = useMemo<CanvasSize>(() => {
     if (!availableWidth) {
       return { width: 0, height: 0 };
@@ -500,11 +521,15 @@ const LayerChrome = memo(function LayerChrome({
 
     const moveTo = (gesture: PanResponderGestureState) => {
       const { dx, dy } = delta(gesture);
-      scheduleTransform({
-        ...origin.current,
-        x: clamp(origin.current.x + dx, -0.2, pageCount - 0.05),
-        y: clamp(origin.current.y + dy, -0.2, 0.95),
-      }, 'move');
+      scheduleTransform(clampLayerPosition(
+        {
+          ...origin.current,
+          x: origin.current.x + dx,
+          y: origin.current.y + dy,
+        },
+        pageCount,
+        canvasSize.width / canvasSize.height,
+      ), 'move');
     };
 
     const move = PanResponder.create({
@@ -601,7 +626,7 @@ const LayerChrome = memo(function LayerChrome({
 
   if (
     !layer.visible ||
-    (!transforming && !layerIsOnPage(layer, pageIndex, canvasSize.width / canvasSize.height))
+    (!selected && !transforming && !layerIsOnPage(layer, pageIndex, canvasSize.width / canvasSize.height))
   ) {
     return null;
   }
@@ -847,7 +872,7 @@ function MediaLayerContent({
             {layer.mediaKind === 'video' ? 'Add video' : 'Add media'}
           </Text>
         </View>
-      ) : layer.mediaKind === 'video' || layer.source.mimeType?.startsWith('video/') ? (
+      ) : isVideoLayer(layer) ? (
         AndroidVideoMirror && sourceId && owner !== undefined && owner !== pageIndex ? (
           <AndroidVideoMirror sourceId={sourceId} style={videoCropStyle(layer)} />
         ) : <RenderErrorBoundary
@@ -924,7 +949,11 @@ function VideoLayerContent({
   sourceId?: string;
   timelineMs?: number;
 }): React.JSX.Element {
-  const { clock, onStatusChange, showStatus } = useContext(VideoPlaybackContext);
+  const { clock, onStatusChange, onVideoDuration, showStatus, videoScrubPreview } =
+    useContext(VideoPlaybackContext);
+  const scrubPreviewMs = videoScrubPreview?.layerId === layer.id
+    ? videoScrubPreview.timeMs
+    : undefined;
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [manualPlayback, setManualPlayback] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -934,6 +963,23 @@ function VideoLayerContent({
   const lastSeekMs = useRef<number | null>(null);
   const lastPlaybackKey = useRef<string | null>(null);
   const lastTrimStart = useRef<number | null>(null);
+  const wasScrubbing = useRef(false);
+  const playbackStateRef = useRef({
+    layer,
+    animate,
+    appActive,
+    manualPlayback,
+    timelineMs,
+    scrubPreviewMs,
+  });
+  playbackStateRef.current = {
+    layer,
+    animate,
+    appActive,
+    manualPlayback,
+    timelineMs,
+    scrubPreviewMs,
+  };
   const player = useVideoPlayer(null, (instance) => {
     if (Platform.OS === 'android') {
       instance.bufferOptions = {
@@ -959,21 +1005,77 @@ function VideoLayerContent({
         setIsPlaying(nextPlaying);
       }
     });
+    const sourceLoadSubscription = player.addListener('sourceLoad', ({ duration }) => {
+      if (active && Number.isFinite(duration) && duration > 0) {
+        onVideoDuration?.(layer.id, sourceUri, Math.round(duration * 1000));
+      }
+    });
     const statusSubscription = player.addListener('statusChange', ({ status, error: playerError }) => {
       if (!active) {
         return;
       }
       setReady(status === 'readyToPlay');
+      if (status === 'readyToPlay' && Number.isFinite(player.duration) && player.duration > 0) {
+        onVideoDuration?.(layer.id, sourceUri, Math.round(player.duration * 1000));
+      }
       if (status === 'error') {
         reportError(playerError?.message ?? 'This video could not be decoded.');
+      }
+    });
+    const enforceTrimBounds = (currentMs: number, ended: boolean) => {
+      const current = playbackStateRef.current;
+      if (current.timelineMs !== undefined || current.scrubPreviewMs !== undefined) {
+        return;
+      }
+      const durationMs = Number.isFinite(player.duration) && player.duration > 0
+        ? player.duration * 1000
+        : current.layer.source?.durationMs;
+      if (!durationMs || durationMs <= 0) {
+        return;
+      }
+      const trim = resolveVideoTrim(current.layer.playback, durationMs);
+      if (!trim.isTrimmed) {
+        return;
+      }
+      const shouldPlay = current.appActive && (current.animate || current.manualPlayback);
+      if (ended || currentMs >= trim.endMs - 20) {
+        if (current.layer.playback.loop && shouldPlay) {
+          player.currentTime = trim.startMs / 1000;
+          lastSeekMs.current = trim.startMs;
+          if (!player.playing) {
+            player.play();
+          }
+        } else {
+          player.pause();
+          const finalMs = Math.max(trim.startMs, trim.endMs - 1);
+          player.currentTime = finalMs / 1000;
+          lastSeekMs.current = finalMs;
+          setManualPlayback(false);
+        }
+      } else if (currentMs < trim.startMs - 50) {
+        player.currentTime = trim.startMs / 1000;
+        lastSeekMs.current = trim.startMs;
+      }
+    };
+    const timeUpdateSubscription = player.addListener('timeUpdate', ({ currentTime }) => {
+      if (active) {
+        enforceTrimBounds(currentTime * 1000, false);
+      }
+    });
+    const playToEndSubscription = player.addListener('playToEnd', () => {
+      if (active) {
+        enforceTrimBounds(Number.POSITIVE_INFINITY, true);
       }
     });
     return () => {
       active = false;
       playingSubscription.remove();
+      sourceLoadSubscription.remove();
       statusSubscription.remove();
+      timeUpdateSubscription.remove();
+      playToEndSubscription.remove();
     };
-  }, [player, reportError]);
+  }, [layer.id, onVideoDuration, player, reportError, sourceUri]);
 
   useEffect(() => {
     let active = true;
@@ -1012,30 +1114,48 @@ function VideoLayerContent({
       }
       return;
     }
-    player.loop = layer.playback.loop;
+    const durationMs = Number.isFinite(player.duration) && player.duration > 0
+      ? player.duration * 1000
+      : layer.source?.durationMs;
+    const trim = durationMs && durationMs > 0
+      ? resolveVideoTrim(layer.playback, durationMs)
+      : null;
+    const isTrimmed = Boolean(trim?.isTrimmed);
+    player.loop = !isTrimmed && layer.playback.loop;
     player.muted = layer.playback.muted;
     player.playbackRate = layer.playback.speed;
+    const shouldPlay = timelineMs === undefined && scrubPreviewMs === undefined &&
+      appActive && (animate || manualPlayback);
+    player.timeUpdateEventInterval = isTrimmed && shouldPlay ? 0.05 : 0;
+
     const trimStartMs = layer.playback.trimStartMs;
     const playbackKey = [
       animate, appActive, firstFrameRendered, trimStartMs, layer.playback.trimEndMs,
       layer.playback.speed, layer.playback.loop,
     ].join(':');
     let seekMs: number | null = null;
-    if (timelineMs !== undefined) {
+    if (scrubPreviewMs !== undefined) {
       player.pause();
-      seekMs = videoTimeMs(layer, timelineMs, player.duration * 1000);
+      const maxFrame = durationMs && durationMs > 0 ? Math.max(0, durationMs - 1) : scrubPreviewMs;
+      seekMs = clamp(scrubPreviewMs, 0, maxFrame);
+    } else if (timelineMs !== undefined) {
+      player.pause();
+      seekMs = videoTimeMs(layer, timelineMs, durationMs);
+    } else if (wasScrubbing.current) {
+      seekMs = videoTimeMs(layer, clock ? playbackTime(clock) : layer.timing.startMs, durationMs);
     } else if (clock && lastPlaybackKey.current !== playbackKey) {
-      seekMs = videoTimeMs(layer, playbackTime(clock), player.duration * 1000);
+      seekMs = videoTimeMs(layer, playbackTime(clock), durationMs);
     } else if (lastTrimStart.current !== trimStartMs) {
-      seekMs = videoTimeMs(layer, layer.timing.startMs, player.duration * 1000);
+      seekMs = videoTimeMs(layer, layer.timing.startMs, durationMs);
     }
     if (seekMs !== null && lastSeekMs.current !== seekMs) {
       player.currentTime = seekMs / 1000;
       lastSeekMs.current = seekMs;
     }
+    wasScrubbing.current = scrubPreviewMs !== undefined;
     lastPlaybackKey.current = playbackKey;
     lastTrimStart.current = trimStartMs;
-    if (timelineMs === undefined && appActive && (animate || manualPlayback)) {
+    if (shouldPlay) {
       player.play();
     } else {
       player.pause();
@@ -1055,6 +1175,7 @@ function VideoLayerContent({
     player,
     manualPlayback,
     ready,
+    scrubPreviewMs,
     timelineMs,
   ]);
 
@@ -1085,16 +1206,22 @@ function VideoLayerContent({
           <ActivityIndicator color={colors.white} />
         </View>
       ) : null}
-      {showStatus && ready && !isPlaying && !animate && timelineMs === undefined ? (
+      {showStatus && ready && !isPlaying && !animate && timelineMs === undefined && scrubPreviewMs === undefined ? (
         <Pressable
           accessibilityLabel="Play video"
           onPress={() => {
             try {
               setManualPlayback(true);
-              if (player.duration > 0 && player.currentTime >= player.duration - 0.05) {
-                const timeMs = videoTimeMs(layer, layer.timing.startMs, player.duration * 1000);
-                player.currentTime = timeMs / 1000;
-                lastSeekMs.current = timeMs;
+              const durationMs = Number.isFinite(player.duration) && player.duration > 0
+                ? player.duration * 1000
+                : layer.source?.durationMs;
+              if (durationMs && durationMs > 0) {
+                const trim = resolveVideoTrim(layer.playback, durationMs);
+                const currentMs = player.currentTime * 1000;
+                if (currentMs < trim.startMs - 50 || currentMs >= trim.endMs - 50) {
+                  player.currentTime = trim.startMs / 1000;
+                  lastSeekMs.current = trim.startMs;
+                }
               }
               player.play();
             } catch (playError: unknown) {
