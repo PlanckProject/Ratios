@@ -82,6 +82,11 @@ export interface MediaSource {
   role: 'user' | 'placeholder' | 'remote';
 }
 
+export interface PickedMedia {
+  source: MediaSource;
+  kind: 'image' | 'video';
+}
+
 export interface MediaLayer extends BaseLayer {
   type: 'media';
   mediaKind: MediaKind;
@@ -142,7 +147,8 @@ export interface ShapeLayer extends BaseLayer {
   shape: 'rectangle' | 'square' | 'rounded' | 'circle' | 'line' | 'triangle' | 'diamond' |
     'hexagon' | 'star' | 'heart' | 'arch' | 'petal' | 'blob' | 'wave' | 'sparkle' |
     'flower' | 'daisy' | 'lotus' | 'leaf' | 'clover' | 'laurel' | 'flourish' |
-    'vine' | 'wave-line' | 'diamond-divider' | 'arrow' | 'svg';
+    'vine' | 'wave-line' | 'diamond-divider' | 'arrow' |
+    'instant-frame' | 'photo-strip' | 'film-frame' | 'stamp-frame' | 'heart-frame' | 'wavy-frame' | 'svg';
   svg?: string;
   fill: string;
   stroke: string;

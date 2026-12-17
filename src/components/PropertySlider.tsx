@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, PanResponder, StyleSheet, Text, View } from 'react-native';
 
 import { colors, radius } from '../constants/theme';
+import { createSliderGesture } from '../utils/sliderGesture';
 
 interface PropertySliderProps {
   label: string;
@@ -10,6 +11,7 @@ interface PropertySliderProps {
   minimum: number;
   maximum: number;
   onChange: (value: number) => void;
+  onReset?: (value: number) => void;
   onChangeStart: () => void;
   onChangeEnd: () => void;
 }
@@ -21,14 +23,14 @@ export function PropertySlider({
   minimum,
   maximum,
   onChange,
+  onReset,
   onChangeStart,
   onChangeEnd,
 }: PropertySliderProps): React.JSX.Element {
   const [width, setWidth] = useState(0);
   const [dragging, setDragging] = useState(false);
   const progress = useRef(new Animated.Value(0)).current;
-  const dragActive = useRef(false);
-  const touchStart = useRef(0);
+  const initial = useRef({ value, onReset });
   const pendingValue = useRef<number | null>(null);
   const lastValue = useRef(value);
   const frame = useRef<number | null>(null);
@@ -48,14 +50,18 @@ export function PropertySlider({
     }
   }, []);
 
-  const finishChange = useCallback(() => {
-    flushChange();
-    if (dragActive.current) {
-      dragActive.current = false;
-      setDragging(false);
-      callbacks.current.onChangeEnd();
+  const changeOnce = useCallback((next: number, restore?: PropertySliderProps['onChange']) => {
+    const current = callbacks.current;
+    if (restore || next !== current.value) {
+      current.onChangeStart();
+      (restore ?? current.onChange)(next);
+      current.onChangeEnd();
     }
-  }, [flushChange]);
+  }, []);
+
+  const reset = useCallback(() => {
+    changeOnce(initial.current.value, initial.current.onReset);
+  }, [changeOnce]);
 
   useEffect(() => {
     if (!dragging) {
@@ -64,37 +70,43 @@ export function PropertySlider({
     }
   }, [dragging, maximum, minimum, progress, value]);
 
-  useEffect(() => finishChange, [finishChange]);
-
   const responder = useMemo(() => {
-    const updateAt = (x: number) => {
-      const fraction = Math.min(Math.max((x - 12) / Math.max(width - 24, 1), 0), 1);
-      progress.setValue(fraction);
-      pendingValue.current = minimum + fraction * (maximum - minimum);
-      if (frame.current === null) {
-        frame.current = requestAnimationFrame(flushChange);
-      }
-    };
-    return PanResponder.create({
+    const fractionAt = (x: number) => Math.min(Math.max((x - 12) / Math.max(width - 24, 1), 0), 1);
+    const gesture = createSliderGesture({
+      onTap: (x) => changeOnce(minimum + fractionAt(x) * (maximum - minimum)),
+      onReset: reset,
+      onDragStart: () => {
+        setDragging(true);
+        callbacks.current.onChangeStart();
+      },
+      onDrag: (x) => {
+        const fraction = fractionAt(x);
+        progress.setValue(fraction);
+        pendingValue.current = minimum + fraction * (maximum - minimum);
+        if (frame.current === null) {
+          frame.current = requestAnimationFrame(flushChange);
+        }
+      },
+      onDragEnd: () => {
+        flushChange();
+        setDragging(false);
+        callbacks.current.onChangeEnd();
+      },
+    });
+    const pan = PanResponder.create({
       onStartShouldSetPanResponder: () => width > 24,
       onMoveShouldSetPanResponder: () => width > 24,
       onPanResponderTerminationRequest: () => false,
       onShouldBlockNativeResponder: () => true,
-      onPanResponderGrant: (event) => {
-        touchStart.current = event.nativeEvent.locationX;
-        dragActive.current = true;
-        setDragging(true);
-        callbacks.current.onChangeStart();
-        updateAt(touchStart.current);
-      },
-      onPanResponderMove: (_, gesture) => updateAt(touchStart.current + gesture.dx),
-      onPanResponderRelease: (_, gesture) => {
-        updateAt(touchStart.current + gesture.dx);
-        finishChange();
-      },
-      onPanResponderTerminate: finishChange,
+      onPanResponderGrant: ({ nativeEvent }) => gesture.start(nativeEvent.locationX, nativeEvent.locationY),
+      onPanResponderMove: (_, { dx, dy }) => gesture.move(dx, dy),
+      onPanResponderRelease: (_, { dx, dy }) => gesture.end(dx, dy),
+      onPanResponderTerminate: gesture.cancel,
     });
-  }, [finishChange, flushChange, maximum, minimum, progress, width]);
+    return { panHandlers: pan.panHandlers, cancel: gesture.cancel };
+  }, [changeOnce, flushChange, maximum, minimum, progress, reset, width]);
+
+  useEffect(() => responder.cancel, [responder]);
 
   const offset = progress.interpolate({
     inputRange: [0, 1],
@@ -109,7 +121,10 @@ export function PropertySlider({
       </View>
       <View
         {...responder.panHandlers}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        accessibilityActions={[
+          { name: 'increment' }, { name: 'decrement' }, { name: 'activate', label: 'Reset' },
+        ]}
+        accessibilityHint="Double-tap to reset to the starting value."
         accessibilityLabel={label}
         accessibilityRole="adjustable"
         accessibilityValue={{
@@ -120,18 +135,20 @@ export function PropertySlider({
         }}
         accessible
         onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'activate') {
+            reset();
+            return;
+          }
           const direction = event.nativeEvent.actionName === 'increment'
             ? 1
             : event.nativeEvent.actionName === 'decrement' ? -1 : 0;
           if (!direction) {
             return;
           }
-          callbacks.current.onChangeStart();
-          callbacks.current.onChange(Math.min(Math.max(
+          changeOnce(Math.min(Math.max(
             callbacks.current.value + (direction * (maximum - minimum)) / 100,
             minimum,
           ), maximum));
-          callbacks.current.onChangeEnd();
         }}
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
         pointerEvents="box-only"

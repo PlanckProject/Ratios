@@ -26,7 +26,7 @@ import { ShadowStyleControls } from '../components/ShadowStyleControls';
 import { PageStrip } from '../components/PageStrip';
 import { PropertySlider } from '../components/PropertySlider';
 import { ASPECT_RATIOS, ASPECT_RATIO_IDS, MEDIA_ASPECT_RATIOS } from '../constants/ratios';
-import { SHAPES, type BuiltInShape } from '../constants/shapes';
+import { defaultShapeFill, SHAPES, type BuiltInShape } from '../constants/shapes';
 import { colors, radius } from '../constants/theme';
 import { exportCollageJson } from '../services/jsonTransfer';
 import { deleteManagedMedia, pickMediaSources } from '../services/mediaStorage';
@@ -52,6 +52,7 @@ import {
   createMediaLayer,
   createShapeLayer,
   createTextLayer,
+  fillMediaSlots,
   fitMediaToFrame,
   gridLayers,
   getPageOrder,
@@ -72,7 +73,7 @@ const SHEET_TITLES = {
   background: 'Background',
   layers: 'Layers',
   ratio: 'Canvas ratio',
-  grid: 'Frames & grids',
+  grid: 'Grids',
   shapes: 'Add a shape',
   giphy: 'GIFs from GIPHY',
   text: 'Edit text',
@@ -92,6 +93,7 @@ const TEXT_ANIMATIONS: AnimationType[] = ['none', 'fade', 'rise', 'pulse', 'type
 
 interface EditorScreenProps {
   projectId: string;
+  pickTemplateMedia?: boolean;
   onBack: () => void;
   onExport: () => void;
 }
@@ -102,6 +104,7 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 export function EditorScreen({
   projectId,
+  pickTemplateMedia,
   onBack,
   onExport,
 }: EditorScreenProps): React.JSX.Element {
@@ -126,6 +129,7 @@ export function EditorScreen({
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [linkedScale, setLinkedScale] = useState(true);
   const editorMounted = useRef(true);
+  const templatePickerPending = useRef(pickTemplateMedia);
 
   useEffect(() => {
     editorMounted.current = true;
@@ -561,48 +565,30 @@ export function EditorScreen({
   };
 
   const pickMedia = useCallback(
-    async (kind: MediaKind, targetLayerId?: string) => {
+    async (kind: MediaKind, slotIds?: readonly string[]) => {
       const destinationId = documentRef.current.id;
-      const copiedUris: string[] = [];
-      let imported = false;
+      let unusedUris: string[] = [];
       const stillEditing = () => editorMounted.current && documentRef.current.id === destinationId;
       try {
-        const assets = await pickMediaSources(kind, !targetLayerId);
-        copiedUris.push(...assets.map(({ source }) => source.uri));
-        const [firstAsset] = assets;
-        if (!firstAsset || !stillEditing()) {
+        const assets = await pickMediaSources(kind, slotIds?.length);
+        unusedUris = assets.map(({ source }) => source.uri);
+        if (!assets.length || !stillEditing()) {
           return;
         }
 
-        const target = targetLayerId
-          ? documentRef.current.layers.find((layer) => layer.id === targetLayerId)
-          : null;
-        if (targetLayerId && target?.type !== 'media') {
-          return;
-        }
         let missingDimensions = 0;
-        if (target?.type === 'media') {
-          const { kind: detectedKind, source } = firstAsset;
-          updateLayer(target.id, (layer) =>
-            layer.type === 'media'
-              ? {
-                  ...layer,
-                  mediaKind: detectedKind,
-                  name:
-                    source.fileName ??
-                    (detectedKind === 'video' ? 'Video' : 'Image'),
-                  source,
-                  playback: {
-                    ...layer.playback,
-                    trimStartMs: 0,
-                    trimEndMs: undefined,
-                  },
-                }
-              : layer,
-            { snap: false },
-          );
-          imported = true;
-          setSelectedLayerId(target.id);
+        if (slotIds) {
+          const { layers, unused } = fillMediaSlots(documentRef.current.layers, slotIds, assets);
+          if (unused.length < assets.length) {
+            commit((current) => ({ ...current, layers, requirements: calculateRequirements(layers) }));
+            unusedUris = unused.map(({ source }) => source.uri);
+            if (slotIds.length === 1) {
+              setSelectedLayerId(slotIds[0] ?? null);
+            }
+          }
+          if (unused.length) {
+            showDialog('Media not added', `${unused.length} file(s) had no matching slot in the layout.`);
+          }
         } else {
           if (documentRef.current.layers.length + assets.length > 200) {
             showDialog('Layer limit reached', 'A collage can contain up to 200 layers.');
@@ -638,7 +624,7 @@ export function EditorScreen({
           commit((current) =>
             updateDocumentLayers(current, [...current.layers, ...newLayers]),
           );
-          imported = true;
+          unusedUris = [];
           setSelectedLayerId(newLayers.at(-1)?.id ?? null);
         }
         setSheet(null);
@@ -658,9 +644,9 @@ export function EditorScreen({
           console.warn('Media import ended after leaving the editor', error);
         }
       } finally {
-        if (!imported && copiedUris.length) {
+        if (unusedUris.length) {
           try {
-            await Promise.all(copiedUris.map(deleteManagedMedia));
+            await Promise.all(unusedUris.map(deleteManagedMedia));
           } catch (error: unknown) {
             console.warn('Unable to clean up incomplete media import', error);
             showDialog('Media cleanup incomplete', 'Some unused imported files could not be removed.');
@@ -668,14 +654,29 @@ export function EditorScreen({
         }
       }
     },
-    [commit, focusedPageIndex, showDialog, updateLayer],
+    [commit, focusedPageIndex, showDialog],
   );
+
+  useEffect(() => {
+    if (!templatePickerPending.current || !sourceProject) {
+      return;
+    }
+    templatePickerPending.current = false;
+    const slots = sourceProject.layers.filter((layer): layer is MediaLayer =>
+      layer.type === 'media' && !layer.source && layer.visible && !layer.locked,
+    );
+    const first = slots[0];
+    if (first) {
+      const kind = slots.every((slot) => slot.mediaKind === first.mediaKind) ? first.mediaKind : 'any';
+      void pickMedia(kind, slots.map((slot) => slot.id));
+    }
+  }, [pickMedia, sourceProject]);
 
   const requestFill = useCallback(
     (layerId: string) => {
       const layer = documentRef.current.layers.find((item) => item.id === layerId);
       if (layer?.type === 'media') {
-        void pickMedia(layer.mediaKind, layer.id);
+        void pickMedia(layer.mediaKind, [layer.id]);
       }
     },
     [pickMedia],
@@ -904,7 +905,17 @@ export function EditorScreen({
     }), { snap: false });
   };
 
-  const updateRotation = (rotation: number) => {
+  const updateTextSize = (fontSize: number, lineHeight: number) => {
+    if (selectedLayer?.type === 'text') {
+      updateLayer(selectedLayer.id, (layer) =>
+        layer.type === 'text' && (layer.style.fontSize !== fontSize || layer.style.lineHeight !== lineHeight)
+          ? { ...layer, style: { ...layer.style, fontSize, lineHeight } }
+          : layer,
+      );
+    }
+  };
+
+  const updateRotation = (rotation: number, snap = true) => {
     if (!selectedLayer) {
       return;
     }
@@ -913,9 +924,10 @@ export function EditorScreen({
     if (!layer) {
       return;
     }
-    const snapped = snapLayerTransformWithGuides(
-      current, layer.id, { ...layer.transform, rotation }, 'rotate',
-    );
+    const transform = { ...layer.transform, rotation };
+    const snapped = snap
+      ? snapLayerTransformWithGuides(current, layer.id, transform, 'rotate')
+      : { transform, guides: [] };
     setSnapGuides(snapped.guides);
     if (snapped.transform.rotation === layer.transform.rotation) {
       return;
@@ -1035,9 +1047,7 @@ export function EditorScreen({
               label={selectedLayer.type === 'media' ? 'Crop' : selectedLayer.type === 'shape' ? 'Shape' : 'Edit'}
               onPress={openSelectedEditor}
             />
-            {selectedLayer.type === 'media' || selectedLayer.type === 'shape' ? (
-              <DockAction icon="brush-outline" label="Style" onPress={() => setSheet('style')} />
-            ) : null}
+            <DockAction icon="brush-outline" label="Style" onPress={() => setSheet('style')} />
             <DockAction
               icon="resize-outline"
               label="Transform"
@@ -1131,7 +1141,7 @@ export function EditorScreen({
               />
               <ActionTile icon="text-outline" label="Text" onPress={addText} />
               <ActionTile icon="sparkles-outline" label="GIF" onPress={() => setSheet('giphy')} />
-              <ActionTile icon="grid-outline" label="Frames & grids" onPress={() => setSheet('grid')} />
+              <ActionTile icon="grid-outline" label={SHEET_TITLES.grid} onPress={() => setSheet('grid')} />
               <ActionTile icon="shapes-outline" label="Shape / SVG" onPress={() => setSheet('shapes')} />
             </View>
           ) : null}
@@ -1309,18 +1319,8 @@ export function EditorScreen({
                 valueLabel={`${Math.round(selectedLayer.style.fontSize)} px`}
                 onChangeStart={beginTransform}
                 onChangeEnd={finishTransform}
-                onChange={(size) => updateLayer(selectedLayer.id, (layer) =>
-                  layer.type === 'text'
-                    ? {
-                        ...layer,
-                        style: {
-                          ...layer.style,
-                          fontSize: Math.round(size),
-                          lineHeight: Math.round(size * 1.14),
-                        },
-                      }
-                    : layer,
-                )}
+                onChange={(size) => updateTextSize(Math.round(size), Math.round(size * 1.14))}
+                onReset={(size) => updateTextSize(size, selectedLayer.style.lineHeight)}
               />
               <Text style={styles.sheetLabel}>Color</Text>
               <View style={styles.swatches}>
@@ -1433,7 +1433,7 @@ export function EditorScreen({
             <>
               <Pressable
                 onPress={() => {
-                  void pickMedia(selectedLayer.mediaKind, selectedLayer.id);
+                  void pickMedia(selectedLayer.mediaKind, [selectedLayer.id]);
                 }}
                 style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
               >
@@ -1548,26 +1548,6 @@ export function EditorScreen({
               </View>
             </>
           ) : null}
-          {sheet === 'style' && selectedLayer?.type === 'media' ? (
-            <MediaStyleSheet
-              frame={selectedLayer.frame}
-              onChangeStart={beginTransform}
-              onChangeEnd={finishTransform}
-              onChange={(updater) => updateLayer(selectedLayer.id, (layer) =>
-                layer.type === 'media' ? { ...layer, frame: updater(layer.frame) } : layer,
-              )}
-            />
-          ) : null}
-          {sheet === 'style' && selectedLayer?.type === 'shape' ? (
-            <ShapeStyleSheet
-              layer={selectedLayer}
-              onChangeStart={beginTransform}
-              onChangeEnd={finishTransform}
-              onChange={(updater) => updateLayer(selectedLayer.id, (layer) =>
-                layer.type === 'shape' ? updater(layer) : layer,
-              )}
-            />
-          ) : null}
           {sheet === 'transform' && selectedLayer ? (
             <>
               {selectedLayer.type === 'media' ? (
@@ -1615,6 +1595,7 @@ export function EditorScreen({
                 onChangeStart={beginTransform}
                 onChangeEnd={finishTransform}
                 onChange={updateRotation}
+                onReset={() => updateRotation(selectedLayer.transform.rotation, false)}
               />
               <Text style={styles.sheetLabel}>Scale</Text>
               <SettingRow
@@ -1663,6 +1644,7 @@ export function EditorScreen({
                     ...layer,
                     shape,
                     svg: undefined,
+                    fill: layer.fill === defaultShapeFill(layer.shape) ? defaultShapeFill(shape) : layer.fill,
                     strokeWidth: SHAPES[shape].outline && layer.strokeWidth === 0
                       ? createShapeLayer(shape).strokeWidth : layer.strokeWidth,
                   } : layer,
@@ -1704,17 +1686,39 @@ export function EditorScreen({
                 />
               </View>
               <Text style={styles.sheetLabel}>Opacity</Text>
-              <PropertySlider
-                label="Layer opacity"
-                minimum={0}
-                maximum={1}
-                value={selectedLayer.opacity}
-                valueLabel={`${Math.round(selectedLayer.opacity * 100)}%`}
-                onChangeStart={beginTransform}
-                onChangeEnd={finishTransform}
-                onChange={(opacity) => updateLayer(selectedLayer.id, (layer) => ({ ...layer, opacity }))}
-              />
             </>
+          ) : null}
+          {(sheet === 'style' || sheet === 'arrange') && selectedLayer ? (
+            <PropertySlider
+              label="Layer opacity"
+              minimum={0}
+              maximum={1}
+              value={selectedLayer.opacity}
+              valueLabel={`${Math.round(selectedLayer.opacity * 100)}%`}
+              onChangeStart={beginTransform}
+              onChangeEnd={finishTransform}
+              onChange={(opacity) => updateLayer(selectedLayer.id, (layer) => ({ ...layer, opacity }))}
+            />
+          ) : null}
+          {sheet === 'style' && selectedLayer?.type === 'media' ? (
+            <MediaStyleSheet
+              frame={selectedLayer.frame}
+              onChangeStart={beginTransform}
+              onChangeEnd={finishTransform}
+              onChange={(updater) => updateLayer(selectedLayer.id, (layer) =>
+                layer.type === 'media' ? { ...layer, frame: updater(layer.frame) } : layer,
+              )}
+            />
+          ) : null}
+          {sheet === 'style' && selectedLayer?.type === 'shape' ? (
+            <ShapeStyleSheet
+              layer={selectedLayer}
+              onChangeStart={beginTransform}
+              onChangeEnd={finishTransform}
+              onChange={(updater) => updateLayer(selectedLayer.id, (layer) =>
+                layer.type === 'shape' ? updater(layer) : layer,
+              )}
+            />
           ) : null}
           {sheet === 'rename' || sheet === 'json' ? (
             <>

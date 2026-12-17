@@ -55,14 +55,16 @@ into project storage; preview and export require internet access.
   `2:3`/`3:2`), square, Original, and Free. Non-Free ratios stay locked during resizing
 - Continuous sliders replace numeric steppers: scale `0.25x`-`5x`, crop zoom `1x`-`5x`,
   crop position and opacity `0`-`100%`, rotation `-180`-`180` degrees, and text size `8`-`144 px`.
-  X/Y scales are linked by default; locked crop ratios keep them linked. Each slider drag is
-  one undo operation, and selection handles and border thickness stay constant during scaling
+  Double-tap a slider to restore the value it had when the control opened. Each drag or reset
+  is one undo operation. X/Y scales are linked by default; locked crop ratios keep them linked.
+  Selection handles and border thickness stay constant during scaling
 - Optional snapping aligns layer edges and centers to the nearest page or visible-layer anchor,
   without page guides overriding closer media; grid and
   safe-area overlays remain visual guides and never block overlapping layers
 - Snapped alignments show accent-colored guides and a badge. Rotation snaps within 3 degrees
   of 15-degree increments when snapping is enabled
-- A media Style panel controls corner radius, border color/opacity/thickness, solid/dashed/dotted
+- Style and Arrange both let you adjust opacity for media, text, and shapes.
+  The media Style panel also controls corner radius, border color/opacity/thickness, solid/dashed/dotted
   or circular-dot patterns, dot spacing, inside/on-edge/outside placement, and shadow color,
   opacity, blur, and offsets. Styles are preserved in projects, templates, and exports
 - Multi-page projects with shared coordinates: layers may cross page boundaries and are clipped
@@ -80,7 +82,9 @@ into project storage; preview and export require internet access.
   borders or lines, thickness, and shadow color, opacity, blur, and offsets. Shadows follow
   the artwork rather than its rectangular frame. Styles persist in projects, templates,
   and exports; older documents receive compatible defaults
-- Frames and grids, including two/three columns, two rows, four/six slots, a feature layout,
+- **Shape / SVG** includes six white photo frames with transparent openings: instant print,
+  photo booth, film negative, postage stamp, heart window, and ripple
+- **Grids** includes two/three columns, two rows, four/six slots, a feature layout,
   and a rounded photo frame. Imported media fills slots without changing their layout
 - Full hex, hue, saturation, brightness, and alpha color selection for backgrounds, shape
   fills, and media border/shadow colors, with live preview and one undo step per slider drag
@@ -95,11 +99,15 @@ into project storage; preview and export require internet access.
 - Tapping a Home or Projects card opens it directly; Duplicate, Export JSON, and Delete are
   visible card actions, with a branded deletion confirmation instead of an overflow popup
 - Home uses the bundled app icon and provides View all beside Quick starts to open Templates
+- Search templates by name, category, or tag, and filter by aspect ratio and total media
+  tiles across all slides
 - Native-driven screen, card, toolbar, and sheet transitions respect reduced-motion settings.
   App notifications use non-blocking branded banners; confirmations use dismissible in-app
   sheets. OS permissions, media pickers, and share sheets remain system-managed
-- Full-bleed built-in templates with edge-to-edge panes and no decorative borders or captions;
-  Gallery is a nine-photo layout without simulated phone controls
+- 16 full-bleed feed, story, and carousel templates with photo selection tips. Panorama swipe
+  spans two slides with the same photos; Gallery fits nine vertical shots in one story
+- Stock photos appear only in template previews. **Use template** opens the media picker to
+  fill the layout. Cancel or select fewer files, then tap any empty slot to fill it later
 - Lossless PNG and hardware-encoded H.264 exports
 - Standard `1080 px` and Max `2160 px` width presets, with Max selected by default
 

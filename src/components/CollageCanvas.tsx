@@ -630,7 +630,12 @@ const LayerChrome = memo(function LayerChrome({
         />
       ) : (
         <Pressable
-          onPress={() => onSelect?.(layer.id)}
+          onPress={() => {
+            onSelect?.(layer.id);
+            if (layer.type === 'media' && !layer.source && !layer.locked) {
+              onRequestFill?.(layer.id);
+            }
+          }}
           style={StyleSheet.absoluteFill}
         />
       )}

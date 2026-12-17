@@ -4,7 +4,7 @@ export type BuiltInShape = Exclude<ShapeLayer['shape'], 'svg'>;
 
 interface ShapeDefinition {
   label: string;
-  category: 'basic' | 'elegant' | 'floral' | 'lines';
+  category: 'basic' | 'frames' | 'elegant' | 'floral' | 'lines';
   path: string;
   viewBox?: string;
   aspectRatio?: number;
@@ -13,6 +13,7 @@ interface ShapeDefinition {
 
 export const SHAPE_CATEGORIES = [
   { id: 'basic', label: 'Basic shapes' },
+  { id: 'frames', label: 'Photo frames' },
   { id: 'elegant', label: 'Elegant shapes' },
   { id: 'floral', label: 'Flowers & botanicals' },
   { id: 'lines', label: 'Designer lines' },
@@ -28,6 +29,33 @@ export const SHAPES: Record<BuiltInShape, ShapeDefinition> = {
   diamond: { label: 'Diamond', category: 'basic', path: 'M50 3L97 50L50 97L3 50Z' },
   hexagon: { label: 'Hexagon', category: 'basic', path: 'M26 7H74L98 50L74 93H26L2 50Z' },
   star: { label: 'Star', category: 'basic', path: 'M50 3L62 35L97 37L70 59L80 94L50 74L20 94L30 59L3 37L38 35Z' },
+  'instant-frame': {
+    label: 'Instant print', category: 'frames', viewBox: '0 0 100 120', aspectRatio: 5 / 6,
+    path: 'M2 0H98Q100 0 100 2V118Q100 120 98 120H2Q0 120 0 118V2Q0 0 2 0Z M7 7H93V93H7Z',
+  },
+  'photo-strip': {
+    label: 'Photo booth', category: 'frames', viewBox: '0 0 64 160', aspectRatio: 2 / 5,
+    path: 'M0 0H64V160H0Z M5 5H59V49H5Z M5 54H59V98H5Z M5 103H59V147H5Z M32 157Q24 150 29 150Q31 150 32 152Q33 150 35 150Q40 150 32 157Z',
+  },
+  'film-frame': {
+    label: 'Film negative', category: 'frames', viewBox: '0 0 150 100', aspectRatio: 3 / 2,
+    path: 'M0 0H150V100H0Z M6 14H144V86H6Z ' + Array.from({ length: 10 }, (_, i) =>
+      `M${4 + i * 15} 4h7v6h-7Z M${4 + i * 15} 90h7v6h-7Z`,
+    ).join(' '),
+  },
+  'stamp-frame': {
+    label: 'Postage stamp', category: 'frames',
+    path: 'M0 0' + 'h2q3 6 6 0h2'.repeat(10) + 'v2q-6 3 0 6v2'.repeat(10) +
+      'h-2q-3 -6 -6 0h-2'.repeat(10) + 'v-2q6 -3 0 -6v-2'.repeat(10) + 'Z M10 10H90V90H10Z',
+  },
+  'heart-frame': {
+    label: 'Heart window', category: 'frames',
+    path: 'M8 0H92Q100 0 100 8V92Q100 100 92 100H8Q0 100 0 92V8Q0 0 8 0Z M50 90C42 82 8 58 8 32C8 6 36 2 50 23C64 2 92 6 92 32C92 58 58 82 50 90Z',
+  },
+  'wavy-frame': {
+    label: 'Ripple', category: 'frames',
+    path: 'M5 5Q20 -4 35 5T65 5T95 5Q104 20 95 35T95 65T95 95Q80 104 65 95T35 95T5 95Q-4 80 5 65T5 35T5 5Z M13 13H87V87H13Z',
+  },
   heart: { label: 'Heart', category: 'elegant', path: 'M50 92C35 78 4 55 4 30C4 3 36 0 50 24C64 0 96 3 96 30C96 55 65 78 50 92Z' },
   arch: { label: 'Arch', category: 'elegant', path: 'M8 96V48C8 -10 92 -10 92 48V96Z' },
   petal: { label: 'Petal', category: 'elegant', path: 'M7 92C-4 26 24 -6 91 8C105 75 74 104 7 92Z' },
@@ -81,6 +109,10 @@ export const SHAPES: Record<BuiltInShape, ShapeDefinition> = {
 };
 
 export const SHAPE_IDS = Object.keys(SHAPES) as BuiltInShape[];
+
+export function defaultShapeFill(shape: ShapeLayer['shape']): string {
+  return shape !== 'svg' && SHAPES[shape].category === 'frames' ? '#FFFFFF' : '#DDFC72';
+}
 
 export const SHAPE_ARTWORK_LICENSE = `Tabler Icons
 https://github.com/tabler/tabler-icons

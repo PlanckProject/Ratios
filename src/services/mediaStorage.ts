@@ -3,15 +3,10 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { NativeModules, Platform } from 'react-native';
 
-import type { MediaKind, MediaSource } from '../types/collage';
+import type { MediaKind, MediaSource, PickedMedia } from '../types/collage';
 import { createId } from '../utils/collage';
 
 const MEDIA_DIRECTORY = `${FileSystem.documentDirectory ?? ''}ratios-media/`;
-
-interface PickedMedia {
-  source: MediaSource;
-  kind: 'image' | 'video';
-}
 
 const mediaLinks = NativeModules.RatiosMediaLinks as {
   link(uri: string, isVideo: boolean): Promise<Pick<MediaSource, 'width' | 'height' | 'durationMs'>>;
@@ -48,8 +43,10 @@ async function mediaDirectoryBytes(directory: string): Promise<number> {
 
 export async function pickMediaSources(
   kind: MediaKind,
-  multiple: boolean,
+  slotCount?: number,
 ): Promise<PickedMedia[]> {
+  const limit = slotCount ?? 200;
+  const multiple = limit > 1;
   if (Platform.OS === 'android') {
     const result = await DocumentPicker.getDocumentAsync({
       type: kind === 'any' ? ['image/*', 'video/*'] : `${kind}/*`,
@@ -59,8 +56,8 @@ export async function pickMediaSources(
     if (result.canceled) {
       return [];
     }
-    if (result.assets.length > 200) {
-      throw new Error('Select up to 200 files at a time.');
+    if (result.assets.length > limit) {
+      throw new Error(`Select up to ${limit} files at a time.`);
     }
     const assets: PickedMedia[] = [];
     for (const asset of result.assets) {
@@ -90,6 +87,8 @@ export async function pickMediaSources(
   const result = await ImagePicker.launchImageLibraryAsync({
     allowsEditing: false,
     allowsMultipleSelection: multiple,
+    orderedSelection: multiple && slotCount !== undefined,
+    selectionLimit: limit,
     mediaTypes: kind === 'any' ? ['images', 'videos'] : [kind === 'video' ? 'videos' : 'images'],
     quality: 1,
     videoMaxDuration: 120,

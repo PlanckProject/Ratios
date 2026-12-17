@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -12,10 +13,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ChoiceChip } from '../components/ChoiceChip';
 import { TemplateCard } from '../components/TemplateCard';
+import { ASPECT_RATIO_IDS } from '../constants/ratios';
 import { colors, radius } from '../constants/theme';
 import { useCollages } from '../store/CollageProvider';
-import type { CollageTemplate } from '../types/collage';
+import type { AspectRatioId, CollageTemplate } from '../types/collage';
+import { totalMediaRequirements } from '../utils/collage';
 
 interface TemplatesScreenProps {
   onOpenTemplate: (template: CollageTemplate) => void;
@@ -35,19 +39,49 @@ export function TemplatesScreen({
     refreshRemoteTemplates,
   } = useCollages();
   const [query, setQuery] = useState('');
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioId | null>(null);
+  const [tileCount, setTileCount] = useState<number | null>(null);
+  const [openFilter, setOpenFilter] = useState<'ratio' | 'tiles' | null>(null);
   const cardWidth = Math.max(148, (width - 48) / 2);
+  const tileCounts = useMemo(
+    () => [...new Set(templates.map(({ requirements }) => totalMediaRequirements(requirements)))]
+      .sort((a, b) => a - b),
+    [templates],
+  );
+  const normalized = query.trim().toLowerCase();
+  const filtering = Boolean(normalized) || aspectRatio !== null || tileCount !== null;
   const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) {
+    if (!filtering) {
       return templates;
     }
     return templates.filter(
       (template) =>
-        template.name.toLowerCase().includes(normalized) ||
-        template.metadata.category.toLowerCase().includes(normalized) ||
-        template.metadata.tags.some((tag) => tag.toLowerCase().includes(normalized)),
+        (aspectRatio === null || template.canvas.aspectRatio === aspectRatio) &&
+        (tileCount === null || totalMediaRequirements(template.requirements) === tileCount) &&
+        (!normalized ||
+          template.name.toLowerCase().includes(normalized) ||
+          template.metadata.category.toLowerCase().includes(normalized) ||
+          template.metadata.tags.some((tag) => tag.toLowerCase().includes(normalized))),
     );
-  }, [query, templates]);
+  }, [aspectRatio, filtering, normalized, templates, tileCount]);
+
+  function renderOptions<T extends string | number>(
+    options: readonly T[],
+    selected: T | null,
+    onSelect: (value: T | null) => void,
+  ) {
+    return [null, ...options].map((option) => (
+      <ChoiceChip
+        active={selected === option}
+        key={option ?? 'all'}
+        label={String(option ?? 'All')}
+        onPress={() => {
+          onSelect(option);
+          setOpenFilter(null);
+        }}
+      />
+    ));
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
@@ -55,11 +89,12 @@ export function TemplatesScreen({
         columnWrapperStyle={filtered.length > 1 ? styles.columns : undefined}
         contentContainerStyle={styles.content}
         data={filtered}
+        keyboardShouldPersistTaps="handled"
         keyExtractor={(template) => template.id}
         ListEmptyComponent={
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>No matching templates</Text>
-            <Text style={styles.emptyCopy}>Try another name, category, or tag.</Text>
+            <Text style={styles.emptyCopy}>Try a different search or filter.</Text>
           </View>
         }
         ListHeaderComponent={
@@ -82,12 +117,48 @@ export function TemplatesScreen({
               <TextInput
                 autoCorrect={false}
                 onChangeText={setQuery}
+                onFocus={() => setOpenFilter(null)}
                 placeholder="Search templates"
                 placeholderTextColor={colors.textMuted}
                 style={styles.searchInput}
                 value={query}
               />
             </View>
+            <View style={styles.filters}>
+              {([
+                { id: 'ratio', label: 'Aspect ratio', value: aspectRatio },
+                { id: 'tiles', label: 'Total tiles', value: tileCount },
+              ] as const).map(({ id, label, value }) => (
+                <Pressable
+                  accessibilityLabel={`${label}: ${value ?? 'All'}`}
+                  accessibilityRole="combobox"
+                  accessibilityState={{ expanded: openFilter === id }}
+                  key={id}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setOpenFilter(openFilter === id ? null : id);
+                  }}
+                  style={[styles.filter, (openFilter === id || value !== null) && styles.filterActive]}
+                >
+                  <View style={styles.filterCopy}>
+                    <Text style={styles.filterLabel}>{label}</Text>
+                    <Text style={styles.filterValue}>{value ?? 'All'}</Text>
+                  </View>
+                  <Ionicons
+                    color={colors.textMuted}
+                    name={openFilter === id ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                  />
+                </Pressable>
+              ))}
+            </View>
+            {openFilter ? (
+              <View style={styles.filterOptions}>
+                {openFilter === 'ratio'
+                  ? renderOptions(ASPECT_RATIO_IDS, aspectRatio, setAspectRatio)
+                  : renderOptions(tileCounts, tileCount, setTileCount)}
+              </View>
+            ) : null}
             <View style={styles.repositoryStatus}>
               <View style={styles.statusCopy}>
                 <Text style={styles.statusTitle}>
@@ -117,7 +188,7 @@ export function TemplatesScreen({
               ) : null}
             </View>
             <Text style={styles.sectionTitle}>
-              {query ? `${filtered.length} results` : 'All templates'}
+              {filtering ? `${filtered.length} result${filtered.length === 1 ? '' : 's'}` : 'All templates'}
             </Text>
           </>
         }
@@ -197,6 +268,23 @@ const styles = StyleSheet.create({
     fontSize: 16,
     height: 52,
   },
+  filters: { flexDirection: 'row', gap: 10, marginTop: 12 },
+  filter: {
+    alignItems: 'center',
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    flex: 1,
+    flexDirection: 'row',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  filterActive: { borderColor: colors.accent },
+  filterCopy: { flex: 1 },
+  filterLabel: { color: colors.textMuted, fontSize: 12 },
+  filterValue: { color: colors.text, fontSize: 15, fontWeight: '700', marginTop: 2 },
+  filterOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   repositoryStatus: {
     alignItems: 'center',
     backgroundColor: colors.surface,

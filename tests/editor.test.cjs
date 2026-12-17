@@ -25,9 +25,11 @@ registerHooks({
 });
 
 const {
-  createBlankProject, createMediaLayer, createShapeLayer, createTextLayer, getLayerBounds,
-  getLayerRenderBounds, projectToTemplate, snapLayerTransformWithGuides,
+  createBlankProject, createMediaLayer, createShapeLayer, createTextLayer, fillMediaSlots,
+  getLayerBounds, getLayerRenderBounds, instantiateTemplate, projectToTemplate, snapLayerTransformWithGuides,
 } = require(path.join(__dirname, '..', 'src', 'utils', 'collage.ts'));
+const { BUILTIN_TEMPLATES } = require(path.join(__dirname, '..', 'src', 'data', 'templates.ts'));
+const { createSliderGesture } = require(path.join(__dirname, '..', 'src', 'utils', 'sliderGesture.ts'));
 const { SHAPES, SHAPE_IDS, SHAPE_ARTWORK_LICENSE } =
   require(path.join(__dirname, '..', 'src', 'constants', 'shapes.ts'));
 const { parseCollageDocument } =
@@ -159,7 +161,7 @@ test('rotation snapping keeps its three-degree threshold', () => {
 });
 
 test('all catalog shapes have valid self-contained vectors and visible defaults', () => {
-  assert.equal(SHAPE_IDS.length, 26);
+  assert.equal(SHAPE_IDS.length, 32);
   for (const id of SHAPE_IDS) {
     const definition = SHAPES[id];
     const layer = createShapeLayer(id);
@@ -167,6 +169,11 @@ test('all catalog shapes have valid self-contained vectors and visible defaults'
     assert.ok(svg.width > 0 && svg.height > 0);
     assert.ok((definition.aspectRatio ?? 1) > 0);
     if (definition.outline) assert.ok(layer.strokeWidth > 0, `${id} needs a visible line`);
+    if (definition.category === 'frames') {
+      assert.equal(layer.fill, '#FFFFFF', id);
+      assert.equal(layer.strokeWidth, 0, id);
+      close(definition.aspectRatio ?? 1, svg.width / svg.height);
+    }
     assert.equal(layer.shadow.opacity, 0);
     assert.equal(layer.strokeStyle, 'solid');
     assert.equal(layer.strokeOpacity, 1);
@@ -290,4 +297,141 @@ test('media style defaults remain unchanged', () => {
 
 test('new text layers start without a shadow', () => {
   assert.equal(createTextLayer().style.shadow.opacity, 0);
+});
+
+function slider(events) {
+  return createSliderGesture({
+    onTap: (x) => events.push(['tap', x]),
+    onReset: () => events.push('reset'),
+    onDragStart: () => events.push('start'),
+    onDrag: (x) => events.push(['drag', x]),
+    onDragEnd: () => events.push('end'),
+  });
+}
+
+test('a double tap resets once without applying either tap position', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const gesture = slider(events);
+  gesture.start(48, 20);
+  gesture.end(1, -1);
+  t.mock.timers.tick(120);
+  gesture.start(52, 20);
+  gesture.end(0, 0);
+  t.mock.timers.tick(500);
+  assert.deepEqual(events, ['reset']);
+});
+
+test('separate taps apply in order and a canceled slider leaves no delayed edit', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const first = slider(events);
+  const second = slider(events);
+  first.start(20, 20);
+  first.end(0, 0);
+  first.start(120, 20);
+  first.end(0, 0);
+  second.start(120, 20);
+  second.end(0, 0);
+  first.cancel();
+  t.mock.timers.tick(500);
+  assert.deepEqual(events, [['tap', 20], ['tap', 120], ['tap', 120]]);
+  second.start(120, 20);
+  second.end(0, 0);
+  second.cancel();
+  t.mock.timers.tick(500);
+  assert.equal(events.length, 3);
+});
+
+test('a drag near a prior tap responds immediately and cannot trigger reset', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const gesture = slider(events);
+  gesture.start(60, 20);
+  gesture.end(0, 0);
+  gesture.start(60, 20);
+  gesture.move(22, 0);
+  assert.deepEqual(events, ['start', ['drag', 82]]);
+  gesture.end(1, 0);
+  t.mock.timers.tick(500);
+  assert.deepEqual(events, ['start', ['drag', 82], ['drag', 61], 'end']);
+});
+
+test('built-ins have distinct covers and fill each slide with multiple photos', () => {
+  const covers = new Set();
+  for (const { name, canvas, layers } of BUILTIN_TEMPLATES) {
+    const tiles = layers.filter((layer) => layer.type === 'media').map((layer) => layer.transform);
+    for (let page = 0; page < canvas.pageCount; page++) {
+      const visible = tiles.filter(({ x, width }) => x < page + 1 && x + width > page)
+        .map(({ x, y, width, height }) => ({
+          left: Math.max(page, x), right: Math.min(page + 1, x + width), y, height,
+        }));
+      assert.ok(visible.length > 1, `${name} slide ${page + 1}`);
+      close(visible.reduce((area, tile) => area + (tile.right - tile.left) * tile.height, 0), 1);
+      if (page === 0) {
+        const layout = visible.map(({ left, right, y, height }) => [left, right, y, height]);
+        covers.add(JSON.stringify(layout.sort()));
+      }
+    }
+  }
+  assert.equal(BUILTIN_TEMPLATES.length, 16);
+  assert.equal(covers.size, BUILTIN_TEMPLATES.length);
+});
+
+test('every built-in template keeps its preview photos but creates empty media slots', () => {
+  for (const template of BUILTIN_TEMPLATES) {
+    const preview = structuredClone(template);
+    const project = instantiateTemplate(template);
+    assert.deepEqual(template, preview);
+    assert.deepEqual(project.requirements, template.requirements);
+    assert.deepEqual(project.canvas, template.canvas);
+    assert.equal(project.layers.length, template.layers.length);
+    project.layers.forEach((layer, index) => {
+      assert.equal(layer.source, undefined, template.name);
+      assert.deepEqual(layer.transform, template.layers[index].transform);
+      assert.deepEqual(layer.frame, template.layers[index].frame);
+    });
+  }
+});
+
+test('template placeholders are removed without stripping intentional artwork', () => {
+  const stock = { uri: 'https://example.com/preview.jpg', role: 'placeholder' };
+  const gif = { uri: 'https://example.com/animation.mp4', role: 'remote' };
+  const template = projectToTemplate(documentWith([
+    { ...createMediaLayer('image'), source: stock },
+    { ...createMediaLayer('video'), source: gif },
+    createTextLayer('Caption'),
+  ]));
+  template.canvas.background = { type: 'image', color: '#333333', blur: 0, source: stock };
+  template.metadata.previewUri = stock.uri;
+  const project = instantiateTemplate(template);
+  assert.equal(project.layers[0].source, undefined);
+  assert.deepEqual(project.layers[1].source, gif);
+  assert.equal(project.layers[2].text, 'Caption');
+  assert.equal(project.canvas.background.type, 'color');
+  assert.equal(project.canvas.background.source, undefined);
+  assert.equal(project.metadata.previewUri, undefined);
+  assert.deepEqual(template.canvas.background.source, stock);
+});
+
+test('picked files fill compatible slots without changing the layout or adding layers', () => {
+  const flexible = createMediaLayer('any', { x: 1.2, rotation: 30 });
+  const photo = createMediaLayer('image');
+  const caption = createTextLayer('Title');
+  const layers = [flexible, caption, photo];
+  const image = { kind: 'image', source: { uri: 'file:///photo.jpg', role: 'user' } };
+  const video = { kind: 'video', source: { uri: 'file:///clip.mp4', role: 'user' } };
+  const { layers: filled, unused } = fillMediaSlots(layers, [flexible.id, photo.id], [image, video]);
+  assert.deepEqual(unused, []);
+  assert.equal(filled.length, layers.length);
+  assert.equal(filled[0].source, video.source);
+  assert.equal(filled[0].mediaKind, 'video');
+  assert.deepEqual(filled[0].transform, flexible.transform);
+  assert.deepEqual(filled[0].crop, flexible.crop);
+  assert.equal(filled[1], caption);
+  assert.equal(filled[2].source, image.source);
+  assert.equal(flexible.source, undefined);
+  const unmatched = fillMediaSlots(layers, [photo.id], [video]);
+  assert.deepEqual(unmatched.layers, layers);
+  assert.deepEqual(unmatched.unused, [video]);
 });

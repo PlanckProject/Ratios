@@ -1,5 +1,5 @@
 import { ASPECT_RATIOS, getExportDimensions } from '../constants/ratios';
-import { SHAPES, type BuiltInShape } from '../constants/shapes';
+import { defaultShapeFill, SHAPES, type BuiltInShape } from '../constants/shapes';
 import { mediaStyleOutsets } from './mediaStyle';
 import { shapeStyleOutsets } from './shapeStyle';
 import type {
@@ -12,6 +12,7 @@ import type {
   MediaKind,
   MediaLayer,
   MediaSource,
+  PickedMedia,
   ShapeLayer,
   TextLayer,
 } from '../types/collage';
@@ -333,7 +334,7 @@ export function createShapeLayer(shape: BuiltInShape = 'rounded'): ShapeLayer {
     }),
     type: 'shape',
     shape,
-    fill: '#DDFC72',
+    fill: defaultShapeFill(shape),
     stroke: '#FFFFFF',
     strokeWidth: shape === 'line' ? 4 : SHAPES[shape].outline ? 2 : 0,
     strokeStyle: 'solid',
@@ -681,9 +682,11 @@ export function instantiateTemplate(
   name = template.name,
 ): CollageProject {
   const now = timestamp();
+  const { background } = template.canvas;
   const layers = normalizeLayerOrder(
     template.layers.map((layer) => ({
       ...layer,
+      ...(layer.type === 'media' && layer.source?.role === 'placeholder' ? { source: undefined } : {}),
       id: createId(layer.type),
       metadata: {
         ...layer.metadata,
@@ -700,14 +703,55 @@ export function instantiateTemplate(
     name,
     createdAt: now,
     updatedAt: now,
+    canvas: background.source?.role === 'placeholder'
+      ? { ...template.canvas, background: { ...background, type: 'color', source: undefined } }
+      : template.canvas,
     layers,
     requirements: calculateRequirements(layers),
     metadata: {
       ...template.metadata,
       sourceTemplateId: template.id,
+      previewUri: undefined,
       author: 'You',
     },
   };
+}
+
+export function fillMediaSlots(
+  layers: CollageLayer[],
+  slotIds: readonly string[],
+  assets: readonly PickedMedia[],
+): { layers: CollageLayer[]; unused: PickedMedia[] } {
+  const ids = new Set(slotIds);
+  const slots = layers.filter((layer): layer is MediaLayer => layer.type === 'media' && ids.has(layer.id));
+  const assignments = new Map<string, PickedMedia>();
+  const unused: PickedMedia[] = [];
+  for (const asset of assets) {
+    const slot = slots.find((item) => item.mediaKind === asset.kind && !assignments.has(item.id)) ??
+      slots.find((item) => item.mediaKind === 'any' && !assignments.has(item.id));
+    if (slot) {
+      assignments.set(slot.id, asset);
+    } else {
+      unused.push(asset);
+    }
+  }
+
+  const now = timestamp();
+  const filled = layers.map((layer) => {
+    const asset = assignments.get(layer.id);
+    if (layer.type !== 'media' || !asset) {
+      return layer;
+    }
+    return {
+      ...layer,
+      mediaKind: asset.kind,
+      name: asset.source.fileName ?? (asset.kind === 'video' ? 'Video' : 'Image'),
+      source: asset.source,
+      playback: { ...layer.playback, trimStartMs: 0, trimEndMs: undefined },
+      metadata: { ...layer.metadata, updatedAt: now },
+    };
+  });
+  return { layers: filled, unused };
 }
 
 export function duplicateProject(project: CollageProject): CollageProject {

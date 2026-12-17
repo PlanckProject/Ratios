@@ -23,7 +23,7 @@ import type { CollageProject, CollageTemplate } from './src/types/collage';
 type Route =
   | { name: 'tabs' }
   | { name: 'new-project' }
-  | { name: 'editor'; projectId: string }
+  | { name: 'editor'; projectId: string; pickTemplateMedia?: boolean }
   | { name: 'export'; projectId: string }
   | { name: 'template'; template: CollageTemplate };
 
@@ -145,6 +145,7 @@ function RatiosApp(): React.JSX.Element {
         <EditorScreen
           onBack={goHome}
           onExport={() => setRoute({ name: 'export', projectId: route.projectId })}
+          pickTemplateMedia={route.pickTemplateMedia}
           projectId={route.projectId}
         />
       </MotionView>
@@ -169,7 +170,7 @@ function RatiosApp(): React.JSX.Element {
           onBack={() => setRoute({ name: 'tabs' })}
           onUseTemplate={() => {
             const project = createFromTemplate(route.template);
-            setRoute({ name: 'editor', projectId: project.id });
+            setRoute({ name: 'editor', projectId: project.id, pickTemplateMedia: true });
           }}
           template={route.template}
         />

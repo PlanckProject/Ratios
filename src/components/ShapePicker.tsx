@@ -6,6 +6,12 @@ import { SHAPES, SHAPE_ARTWORK_LICENSE, SHAPE_CATEGORIES, SHAPE_IDS, type BuiltI
 import { colors, radius } from '../constants/theme';
 import { VectorGraphic } from './VectorGraphic';
 
+function previewSize(aspectRatio = 1) {
+  return aspectRatio < 1
+    ? { width: 48 * aspectRatio, height: 48 }
+    : { width: 48, height: 48 / aspectRatio };
+}
+
 export function ShapePicker({
   selected,
   onSelect,
@@ -33,10 +39,7 @@ export function ShapePicker({
                   styles.option, selected === id && styles.selected, pressed && styles.pressed,
                 ]}
               >
-                <View pointerEvents="none" style={[
-                  styles.preview,
-                  { height: 48 / (SHAPES[id].aspectRatio ?? 1) },
-                ]}>
+                <View pointerEvents="none" style={previewSize(SHAPES[id].aspectRatio)}>
                   <VectorGraphic fill={selected === id ? colors.accent : colors.text} shape={id} />
                 </View>
                 <Text style={styles.label}>{SHAPES[id].label}</Text>
@@ -79,7 +82,6 @@ const styles = StyleSheet.create({
     width: '30%',
   },
   selected: { borderColor: colors.accent },
-  preview: { height: 48, width: 48 },
   label: { color: colors.text, fontSize: 10, fontWeight: '600', marginTop: 9, textAlign: 'center' },
   import: {
     alignItems: 'center',

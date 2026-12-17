@@ -159,7 +159,11 @@ function VectorContent({
                   viewBox={definition.viewBox ?? '0 0 100 100'}
                   width={size.width}
                 >
-                  <Path {...paint} d={definition.path} />
+                  <Path
+                    {...paint}
+                    d={definition.path}
+                    fillRule={definition.category === 'frames' ? 'evenodd' : 'nonzero'}
+                  />
                 </Svg>
               )}
             </G>

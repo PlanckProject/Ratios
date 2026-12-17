@@ -34,15 +34,6 @@ export function ShapeStyleSheet({
           onChange={(fill) => onChange((current) => ({ ...current, fill }))}
         />
       ) : null}
-      <PropertySlider
-        {...sliderEvents}
-        label="Shape opacity"
-        maximum={1}
-        minimum={0}
-        onChange={(opacity) => onChange((current) => ({ ...current, opacity }))}
-        value={layer.opacity}
-        valueLabel={`${Math.round(layer.opacity * 100)}%`}
-      />
       {layer.shape === 'svg' ? (
         <Text style={styles.hint}>
           Imported SVGs keep their embedded fills and outlines. Paths using currentColor follow

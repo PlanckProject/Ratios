@@ -77,13 +77,14 @@ export function TemplateDetailScreen({
           <View style={styles.metaCopy}>
             <Text style={styles.name}>{template.name}</Text>
             <Text style={styles.meta}>
-              {template.canvas.aspectRatio} · {template.requirements.flexibleMediaCount +
-                template.requirements.imageCount +
-                template.requirements.videoCount}{' '}
+              {template.canvas.aspectRatio} · {totalMediaRequirements(template.requirements)}{' '}
               media · {template.layers.length} layers
             </Text>
           </View>
         </View>
+        {template.description ? (
+          <Text numberOfLines={3} style={styles.description}>{template.description}</Text>
+        ) : null}
         <Pressable
           onPress={onUseTemplate}
           style={({ pressed }) => [styles.useButton, pressed && styles.pressed]}
@@ -195,6 +196,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 4,
   },
+  description: { color: colors.text, fontSize: 14, lineHeight: 20, marginBottom: 14 },
   useButton: {
     alignItems: 'center',
     backgroundColor: colors.accent,

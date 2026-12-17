@@ -21,6 +21,7 @@ import {
   createBlankProject,
   duplicateProject as cloneProject,
   instantiateTemplate,
+  totalMediaRequirements,
 } from '../utils/collage';
 
 const PROJECTS_KEY = '@ratios/projects/v1';
@@ -457,7 +458,10 @@ export function CollageProvider({ children }: React.PropsWithChildren): React.JS
   }, [state.repositoryUrl]);
 
   const templates = useMemo(
-    () => [...BUILTIN_TEMPLATES, ...state.localTemplates, ...state.remoteTemplates],
+    () => [...BUILTIN_TEMPLATES, ...state.localTemplates, ...state.remoteTemplates].filter(
+      ({ canvas, requirements }) =>
+        !(canvas.pageCount === 1 && requirements.videoCount === 0 && totalMediaRequirements(requirements) === 1),
+    ),
     [state.localTemplates, state.remoteTemplates],
   );
 
