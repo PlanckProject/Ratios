@@ -5,6 +5,7 @@ import { Share } from 'react-native';
 
 import { ASPECT_RATIOS, getExportDimensions, MEDIA_ASPECT_RATIOS } from '../constants/ratios';
 import { SHAPE_IDS } from '../constants/shapes';
+import { colors } from '../constants/theme';
 import { MAX_SVG_LENGTH, validateSvg } from '../utils/svg';
 import type {
   AnimationSpec,
@@ -865,7 +866,7 @@ export function parseCollageDocument(
         color: stringValue(
           background,
           'color',
-          '#E8E4DC',
+          colors.canvas,
           'canvas.background.color',
           100,
         ),

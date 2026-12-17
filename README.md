@@ -106,8 +106,8 @@ into project storage; preview and export require internet access.
   sheets. OS permissions, media pickers, and share sheets remain system-managed
 - 16 full-bleed feed, story, and carousel templates with photo selection tips. Panorama swipe
   spans two slides with the same photos; Gallery fits nine vertical shots in one story
-- Stock photos appear only in template previews. **Use template** opens the media picker to
-  fill the layout. Cancel or select fewer files, then tap any empty slot to fill it later
+- Stock photos appear only in template previews. **Use template** opens the editor with
+  empty media slots. Tap a slot to choose its photo or video
 - Lossless PNG and hardware-encoded H.264 exports
 - Standard `1080 px` and Max `2160 px` width presets, with Max selected by default
 

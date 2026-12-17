@@ -372,6 +372,7 @@ const EditableLayer = memo(function EditableLayer({
 
   return (
     <View
+      needsOffscreenAlphaCompositing={layer.opacity > 0 && layer.opacity < 1}
       pointerEvents="none"
       style={[
         styles.layer,
@@ -383,7 +384,7 @@ const EditableLayer = memo(function EditableLayer({
             { scaleX: layer.transform.scaleX },
             { scaleY: layer.transform.scaleY },
           ],
-          zIndex: selected ? 10000 + layer.zIndex : layer.zIndex,
+          zIndex: layer.zIndex,
         },
       ]}
     >

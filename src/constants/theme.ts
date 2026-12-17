@@ -6,7 +6,7 @@ export const colors = {
   border: '#3A3A3A',
   text: '#F7F7F4',
   textMuted: '#9A9A9A',
-  canvas: '#F4F1EA',
+  canvas: '#FFFFFF',
   accent: '#DDFC72',
   accentInk: '#111111',
   danger: '#FF5B5B',

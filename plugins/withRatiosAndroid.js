@@ -1,8 +1,31 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { AndroidConfig, withAndroidManifest, withMainApplication } = require('expo/config-plugins');
+const {
+  AndroidConfig, withAndroidManifest, withAppBuildGradle, withGradleProperties, withMainApplication,
+} = require('expo/config-plugins');
+
+const releaseGradleProperties = [
+  'android.enableMinifyInReleaseBuilds',
+  'android.enableShrinkResourcesInReleaseBuilds',
+  'android.r8.optimizedResourceShrinking',
+];
 
 module.exports = function withRatiosAndroid(config) {
+  config = withGradleProperties(config, (mod) => {
+    for (const name of releaseGradleProperties) {
+      AndroidConfig.BuildProperties.updateAndroidBuildProperty(mod.modResults, name, 'true');
+    }
+    return mod;
+  });
+
+  config = withAppBuildGradle(config, (mod) => {
+    mod.modResults.contents = mod.modResults.contents.replace(
+      'getDefaultProguardFile("proguard-android.txt")',
+      'getDefaultProguardFile("proguard-android-optimize.txt")',
+    );
+    return mod;
+  });
+
   config = withAndroidManifest(config, (mod) => {
     const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
     application.$['android:largeHeap'] = 'true';

@@ -236,7 +236,6 @@ export const BUILTIN_TEMPLATES: CollageTemplate[] = templateSpecs.map(
         ...project.canvas,
         pageCount: pages.length,
         pageOrder: pages.map((_, index) => index),
-        background: { type: 'color', color: '#111111', blur: 0 },
       },
       layers: layers.map((layer, index) => ({ ...layer, zIndex: index })),
       requirements: calculateRequirements(layers),

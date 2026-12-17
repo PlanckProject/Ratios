@@ -22,6 +22,7 @@ interface BottomSheetProps extends React.PropsWithChildren {
   onClose: () => void;
   scrollable?: boolean;
   expanded?: boolean;
+  dimBackdrop?: boolean;
 }
 
 export function BottomSheet({
@@ -30,6 +31,7 @@ export function BottomSheet({
   children,
   scrollable = true,
   expanded = false,
+  dimBackdrop = true,
 }: BottomSheetProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const progress = useRef(new Animated.Value(0)).current;
@@ -94,10 +96,12 @@ export function BottomSheet({
           styles.scrim,
           { paddingTop: insets.top + 12, paddingLeft: insets.left, paddingRight: insets.right },
         ]}>
-          <Animated.View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.58)', opacity: progress }]}
-          />
+          {dimBackdrop ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.58)', opacity: progress }]}
+            />
+          ) : null}
           <Pressable accessibilityLabel="Close sheet" onPress={close} style={StyleSheet.absoluteFill} />
           <Animated.View
             style={[styles.sheet, expanded && styles.expandedSheet, {

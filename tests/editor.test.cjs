@@ -378,6 +378,15 @@ test('built-ins have distinct covers and fill each slide with multiple photos', 
   assert.equal(covers.size, BUILTIN_TEMPLATES.length);
 });
 
+test('blank projects and built-in templates start with a white canvas', () => {
+  assert.equal(createBlankProject().canvas.background.color, '#FFFFFF');
+  const imported = parseCollageDocument({ schemaVersion: 1, canvas: {}, layers: [] });
+  assert.equal(imported.canvas.background.color, '#FFFFFF');
+  for (const template of BUILTIN_TEMPLATES) {
+    assert.equal(instantiateTemplate(template).canvas.background.color, '#FFFFFF', template.name);
+  }
+});
+
 test('every built-in template keeps its preview photos but creates empty media slots', () => {
   for (const template of BUILTIN_TEMPLATES) {
     const preview = structuredClone(template);

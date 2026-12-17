@@ -1,5 +1,6 @@
 import { ASPECT_RATIOS, getExportDimensions } from '../constants/ratios';
 import { defaultShapeFill, SHAPES, type BuiltInShape } from '../constants/shapes';
+import { colors } from '../constants/theme';
 import { mediaStyleOutsets } from './mediaStyle';
 import { shapeStyleOutsets } from './shapeStyle';
 import type {
@@ -17,7 +18,7 @@ import type {
   TextLayer,
 } from '../types/collage';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 
 export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
 export type TransformMode = 'move' | 'resize' | 'rotate';
@@ -405,7 +406,7 @@ export function createBlankProject(
       fps: 30,
       background: {
         type: 'color',
-        color: '#E8E4DC',
+        color: colors.canvas,
         blur: 0,
       },
       safeArea: {

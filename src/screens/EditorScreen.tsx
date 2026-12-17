@@ -93,7 +93,6 @@ const TEXT_ANIMATIONS: AnimationType[] = ['none', 'fade', 'rise', 'pulse', 'type
 
 interface EditorScreenProps {
   projectId: string;
-  pickTemplateMedia?: boolean;
   onBack: () => void;
   onExport: () => void;
 }
@@ -104,7 +103,6 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 export function EditorScreen({
   projectId,
-  pickTemplateMedia,
   onBack,
   onExport,
 }: EditorScreenProps): React.JSX.Element {
@@ -129,7 +127,6 @@ export function EditorScreen({
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [linkedScale, setLinkedScale] = useState(true);
   const editorMounted = useRef(true);
-  const templatePickerPending = useRef(pickTemplateMedia);
 
   useEffect(() => {
     editorMounted.current = true;
@@ -657,21 +654,6 @@ export function EditorScreen({
     [commit, focusedPageIndex, showDialog],
   );
 
-  useEffect(() => {
-    if (!templatePickerPending.current || !sourceProject) {
-      return;
-    }
-    templatePickerPending.current = false;
-    const slots = sourceProject.layers.filter((layer): layer is MediaLayer =>
-      layer.type === 'media' && !layer.source && layer.visible && !layer.locked,
-    );
-    const first = slots[0];
-    if (first) {
-      const kind = slots.every((slot) => slot.mediaKind === first.mediaKind) ? first.mediaKind : 'any';
-      void pickMedia(kind, slots.map((slot) => slot.id));
-    }
-  }, [pickMedia, sourceProject]);
-
   const requestFill = useCallback(
     (layerId: string) => {
       const layer = documentRef.current.layers.find((item) => item.id === layerId);
@@ -1118,6 +1100,7 @@ export function EditorScreen({
 
       {sheet ? (
         <BottomSheet
+          dimBackdrop={sheet !== 'style' && sheet !== 'arrange' && sheet !== 'background'}
           expanded={sheet === 'giphy' || sheet === 'layers'}
           onClose={() => setSheet(null)}
           scrollable={sheet !== 'giphy' && sheet !== 'add' && sheet !== 'arrange'}
